@@ -10,7 +10,12 @@ import re
 from aiogram import Bot, Dispatcher, F, Router
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import Command, CommandStart
-from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
+from aiogram.types import (
+    BotCommand,
+    CallbackQuery,
+    InlineKeyboardMarkup,
+    Message,
+)
 
 from chat_bot import keyboards as kb
 from chat_bot.compression import compress
@@ -94,6 +99,91 @@ class BotApp:
             await message.answer(
                 self._main_text(session),
                 reply_markup=kb.main_menu_keyboard(get_model(session.settings.model)),
+                parse_mode="HTML",
+            )
+
+        @router.message(Command("new"))
+        async def on_new(message: Message) -> None:
+            uid = _uid(message)
+            if not self._allowed(uid) or uid is None:
+                await message.answer(DENIED_TEXT)
+                return
+            session = self.store.get(uid)
+            async with session.lock:
+                session.reset_history()
+            await message.answer(
+                "🧹 История очищена. Начните новый диалог.",
+                reply_markup=kb.main_menu_keyboard(get_model(session.settings.model)),
+                parse_mode="HTML",
+            )
+
+        @router.message(Command("model"))
+        async def on_model(message: Message) -> None:
+            uid = _uid(message)
+            if not self._allowed(uid) or uid is None:
+                await message.answer(DENIED_TEXT)
+                return
+            session = self.store.get(uid)
+            await message.answer(
+                kb.models_text(get_model(session.settings.model)),
+                reply_markup=kb.models_keyboard(session.settings.model),
+                parse_mode="HTML",
+            )
+
+        @router.message(Command("reasoning"))
+        async def on_reasoning(message: Message) -> None:
+            uid = _uid(message)
+            if not self._allowed(uid) or uid is None:
+                await message.answer(DENIED_TEXT)
+                return
+            session = self.store.get(uid)
+            info = get_model(session.settings.model)
+            if info is None or not info.capabilities.reasoning:
+                await message.answer("Модель не поддерживает reasoning.")
+                return
+            levels = info.capabilities.reasoning_levels
+            await message.answer(
+                kb.reasoning_text(session.settings.reasoning_effort, levels),
+                reply_markup=kb.reasoning_keyboard(
+                    session.settings.reasoning_effort, levels
+                ),
+                parse_mode="HTML",
+            )
+
+        @router.message(Command("verbosity"))
+        async def on_verbosity(message: Message) -> None:
+            uid = _uid(message)
+            if not self._allowed(uid) or uid is None:
+                await message.answer(DENIED_TEXT)
+                return
+            session = self.store.get(uid)
+            info = get_model(session.settings.model)
+            if info is None or not info.capabilities.verbosity:
+                await message.answer("Модель не поддерживает verbosity.")
+                return
+            levels = info.capabilities.verbosity_levels
+            await message.answer(
+                kb.verbosity_text(session.settings.verbosity, levels),
+                reply_markup=kb.verbosity_keyboard(session.settings.verbosity, levels),
+                parse_mode="HTML",
+            )
+
+        @router.message(Command("help"))
+        async def on_help(message: Message) -> None:
+            uid = _uid(message)
+            if not self._allowed(uid) or uid is None:
+                await message.answer(DENIED_TEXT)
+                return
+            await message.answer(
+                "🤖 <b>chat_bot — команды</b>\n\n"
+                "/start — приветствие\n"
+                "/settings — настройки\n"
+                "/model — выбор модели\n"
+                "/reasoning — уровень reasoning\n"
+                "/verbosity — длина ответа\n"
+                "/new — новая сессия (очистить историю)\n"
+                "/reset — сбросить настройки\n"
+                "/help — эта справка",
                 parse_mode="HTML",
             )
 
@@ -449,6 +539,18 @@ async def run_bot(settings: Settings) -> None:
     dp = Dispatcher()
     dp.include_router(app.build_router())
     try:
+        await bot.set_my_commands(
+            [
+                BotCommand(command="start", description="🚀 Начать"),
+                BotCommand(command="settings", description="⚙️ Настройки"),
+                BotCommand(command="new", description="🧹 Новая сессия"),
+                BotCommand(command="model", description="🤖 Выбрать модель"),
+                BotCommand(command="reasoning", description="💭 Уровень reasoning"),
+                BotCommand(command="verbosity", description="📏 Длина ответа"),
+                BotCommand(command="reset", description="♻️ Сбросить настройки"),
+                BotCommand(command="help", description="❓ Помощь"),
+            ]
+        )
         await dp.start_polling(bot)
     finally:
         await llm.close()
