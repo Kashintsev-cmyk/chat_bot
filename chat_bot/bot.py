@@ -3,17 +3,22 @@
 from __future__ import annotations
 
 import asyncio
+import html
 import logging
+import re
 
 from aiogram import Bot, Dispatcher, F, Router
+from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import Command, CommandStart
 from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 
 from chat_bot import keyboards as kb
 from chat_bot.compression import build_context, compress
 from chat_bot.config import Settings
-from chat_bot.llm import LLMClient
+from chat_bot.formatting import to_telegram_html
+from chat_bot.llm import Completion, LLMClient
 from chat_bot.models import MODELS, REASONING_OFF, ModelInfo, get_model
+from chat_bot.pricing import estimate_cost
 from chat_bot.settings import (
     KEEP_RECENT_CHOICES,
     MAX_TOKENS_CHOICES,
@@ -23,6 +28,8 @@ from chat_bot.settings import (
 from chat_bot.state import Session, SessionStore
 
 logger = logging.getLogger(__name__)
+
+_TAG = re.compile(r"<[^>]+>")
 
 TELEGRAM_LIMIT = 4096
 ERROR_TEXT = "Не удалось получить ответ от модели. Попробуйте позже."
@@ -86,6 +93,7 @@ class BotApp:
             await message.answer(
                 self._main_text(session),
                 reply_markup=kb.main_menu_keyboard(),
+                parse_mode="HTML",
             )
 
         @router.message(Command("reset"))
@@ -134,7 +142,7 @@ class BotApp:
                     session.history,
                     s.system,
                 )
-                answer = await self.llm.complete(
+                completion = await self.llm.complete(
                     model=s.model,
                     messages=payload,
                     max_tokens=s.max_tokens,
@@ -148,10 +156,11 @@ class BotApp:
                 session.history.pop()
                 await message.answer(ERROR_TEXT)
                 return
-            session.add("assistant", answer, self.store.max_history)
+            session.add("assistant", completion.text, self.store.max_history)
 
-        for chunk in split_text(answer or "(пустой ответ)"):
-            await message.answer(chunk)
+        answer = completion.text or "(пустой ответ)"
+        footer = _cost_footer(s.model, completion)
+        await _send_answer(message, answer, footer)
 
     async def _maybe_compress(self, session: Session) -> None:
         """Сжать историю перед запросом, если она стала длинной."""
@@ -160,9 +169,10 @@ class BotApp:
         async def summarize(
             model: str, messages: list[dict[str, str]], max_tokens: int
         ) -> str:
-            return await self.llm.complete(
+            result = await self.llm.complete(
                 model=model, messages=messages, max_tokens=max_tokens
             )
+            return result.text
 
         session.compression.tick()
         recent = await compress(
@@ -191,7 +201,7 @@ class BotApp:
         s = session.settings
 
         async def show(text: str, markup: InlineKeyboardMarkup) -> None:
-            await msg.edit_text(text, reply_markup=markup)
+            await msg.edit_text(text, reply_markup=markup, parse_mode="HTML")
             await callback.answer()
 
         if data == kb.CB_MENU:
@@ -322,6 +332,34 @@ def _clamp_reasoning(level: str, model: ModelInfo) -> str:
     if level in model.capabilities.reasoning_levels:
         return level
     return REASONING_OFF
+
+
+def _cost_footer(model: str, completion: Completion) -> str:
+    """Строка со стоимостью под ответом. Пусто, если стоимость неизвестна."""
+    cost = completion.cost
+    if cost is None:
+        cost = estimate_cost(model, completion.input_tokens, completion.output_tokens)
+    if cost is None:
+        return ""
+    return (
+        f"\n\n— {completion.input_tokens} in / {completion.output_tokens} out · "
+        f"{cost:.2f} ₽"
+    )
+
+
+async def _send_answer(message: Message, answer: str, footer: str) -> None:
+    """Отправить ответ в HTML; при ошибке разметки — обычным текстом."""
+    html_text = to_telegram_html(answer) + html.escape(footer)
+    for chunk in split_text(html_text):
+        try:
+            await message.answer(chunk, parse_mode="HTML")
+        except TelegramBadRequest:
+            logger.warning("HTML-разметка отклонена Telegram, отправляю текстом")
+            await message.answer(_strip_tags(chunk))
+
+
+def _strip_tags(text: str) -> str:
+    return html.unescape(_TAG.sub("", text))
 
 
 def _uid(message: Message) -> int | None:

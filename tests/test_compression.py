@@ -106,7 +106,9 @@ async def test_compress_failure_increments_streak_then_cooldown() -> None:
         return "x"
 
     assert (
-        await compress(state, history, keep_recent=4, summary_model="m", summarize=never)
+        await compress(
+            state, history, keep_recent=4, summary_model="m", summarize=never
+        )
         is None
     )
     assert called is False
