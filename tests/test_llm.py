@@ -1,78 +1,167 @@
-"""Параметры запроса к модели (без sampling, reasoning только по выбору)."""
+import asyncio
 
-from __future__ import annotations
+import pytest
 
 from chat_bot.llm import (
-    _read_usage,
+    ContextLengthError,
+    LLMError,
+    _with_retry,
     build_request_kwargs,
     is_context_length_error,
 )
-from chat_bot.models import MODEL_IDS, REASONING_OFF, get_model
+from chat_bot.models import get_model
+
+# ---------- build_request_kwargs ----------
 
 
-class _Usage:
-    def __init__(self, **attrs: object) -> None:
-        for key, value in attrs.items():
-            setattr(self, key, value)
-
-
-class _Response:
-    def __init__(self, usage: object) -> None:
-        self.usage = usage
-
-
-def test_usage_read_with_direct_cost() -> None:
-    resp = _Response(_Usage(prompt_tokens=120, completion_tokens=30, cost=0.5))
-    assert _read_usage(resp) == (120, 30, 0.5)
-
-
-def test_usage_cost_from_model_extra() -> None:
-    usage = _Usage(prompt_tokens=10, completion_tokens=5)
-    usage.model_extra = {"cost": 0.25}  # type: ignore[attr-defined]
-    assert _read_usage(_Response(usage)) == (10, 5, 0.25)
-
-
-def test_usage_missing_returns_zeros() -> None:
-    assert _read_usage(_Response(None)) == (0, 0, None)
-
-
-def test_no_sampling_params_sent() -> None:
-    kwargs = build_request_kwargs(
-        MODEL_IDS[0], [], max_tokens=100, reasoning_effort="low"
+def test_kwargs_claude_no_sampling():
+    m = get_model("anthropic/claude-haiku-5.5")
+    kw = build_request_kwargs(
+        m,
+        [{"role": "user", "content": "hi"}],
+        4096,
+        "medium",
+        temperature=0.5,
+        top_p=0.9,
     )
-    assert "temperature" not in kwargs
-    assert "top_p" not in kwargs
+    assert "temperature" not in kw
+    assert "top_p" not in kw
+    assert kw["reasoning_effort"] == "medium"
+    assert kw["max_tokens"] == 4096
 
 
-def test_reasoning_omitted_when_off() -> None:
-    kwargs = build_request_kwargs(
-        MODEL_IDS[0], [], max_tokens=100, reasoning_effort=REASONING_OFF
+def test_kwargs_deepseek_keeps_sampling():
+    m = get_model("deepseek/deepseek-v4.1-flash-1017")
+    kw = build_request_kwargs(
+        m,
+        [{"role": "user", "content": "hi"}],
+        4096,
+        "low",
+        temperature=0.5,
+        top_p=0.9,
     )
-    assert "reasoning_effort" not in kwargs
+    assert kw["temperature"] == 0.5
+    assert kw["top_p"] == 0.9
+    assert kw["reasoning_effort"] == "low"
 
 
-def test_reasoning_sent_when_set() -> None:
-    kwargs = build_request_kwargs(
-        MODEL_IDS[2], [], max_tokens=100, reasoning_effort="max"
+def test_kwargs_invalid_reasoning_dropped():
+    m = get_model("anthropic/claude-haiku-5.5")
+    kw = build_request_kwargs(
+        m,
+        [{"role": "user", "content": "hi"}],
+        4096,
+        "supermax",
     )
-    assert kwargs["reasoning_effort"] == "max"
-    assert kwargs["max_tokens"] == 100
-    assert kwargs["model"] == MODEL_IDS[2]
+    assert "reasoning_effort" not in kw
 
 
-def test_all_models_support_claude_reasoning_levels() -> None:
-    for model_id in MODEL_IDS:
-        info = get_model(model_id)
-        assert info is not None
-        assert info.capabilities.reasoning_levels == (
-            "none",
-            "low",
-            "medium",
-            "high",
-            "max",
-        )
+def test_kwargs_empty_reasoning_dropped():
+    m = get_model("anthropic/claude-haiku-5.5")
+    kw = build_request_kwargs(
+        m,
+        [{"role": "user", "content": "hi"}],
+        4096,
+        "",
+    )
+    assert "reasoning_effort" not in kw
 
 
-def test_context_length_detection() -> None:
-    assert is_context_length_error(Exception("maximum context length is 200000"))
-    assert not is_context_length_error(Exception("invalid api key"))
+def test_kwargs_max_tokens_clamped():
+    m = get_model("anthropic/claude-haiku-5.5")
+    kw = build_request_kwargs(
+        m,
+        [{"role": "user", "content": "hi"}],
+        999_999,
+        "",
+    )
+    assert kw["max_tokens"] == m.capabilities.max_output_tokens
+
+
+def test_kwargs_tools_only_if_supported():
+    m = get_model("anthropic/claude-haiku-5.5")
+    tools = [{"type": "function", "function": {"name": "x"}}]
+    kw = build_request_kwargs(
+        m,
+        [{"role": "user", "content": "hi"}],
+        4096,
+        "",
+        tools=tools,
+    )
+    assert kw["tools"] == tools
+
+
+def test_kwargs_stop_passes_through():
+    m = get_model("openai/gpt-6-luna-pro")
+    kw = build_request_kwargs(
+        m,
+        [{"role": "user", "content": "hi"}],
+        4096,
+        "",
+        stop=["</s>"],
+    )
+    assert kw["stop"] == ["</s>"]
+
+
+# ---------- LLMError ----------
+
+
+def test_llm_error_default_not_retryable():
+    assert LLMError("boom").retryable is False
+
+
+def test_llm_error_explicit_retryable():
+    assert LLMError("boom", retryable=True).retryable is True
+
+
+def test_context_length_error_is_llm_error():
+    e = ContextLengthError("too long", retryable=False)
+    assert isinstance(e, LLMError)
+    assert e.retryable is False
+
+
+def test_is_context_length_error_markers():
+    assert is_context_length_error(Exception("prompt is too long"))
+    assert is_context_length_error(Exception("maximum context length exceeded"))
+    assert not is_context_length_error(Exception("rate limit exceeded"))
+
+
+# ---------- _with_retry ----------
+
+
+def test_with_retry_succeeds_after_retries():
+    calls: list[int] = []
+
+    async def fn() -> str:
+        calls.append(1)
+        if len(calls) < 3:
+            raise LLMError("429", retryable=True)
+        return "ok"
+
+    result = asyncio.run(_with_retry(fn, base_delay=0.001))
+    assert result == "ok"
+    assert len(calls) == 3
+
+
+def test_with_retry_no_retry_on_non_retryable():
+    calls: list[int] = []
+
+    async def fn() -> str:
+        calls.append(1)
+        raise LLMError("400", retryable=False)
+
+    with pytest.raises(LLMError):
+        asyncio.run(_with_retry(fn, base_delay=0.001))
+    assert len(calls) == 1
+
+
+def test_with_retry_exhausts_attempts():
+    calls: list[int] = []
+
+    async def fn() -> str:
+        calls.append(1)
+        raise LLMError("429", retryable=True)
+
+    with pytest.raises(LLMError):
+        asyncio.run(_with_retry(fn, max_attempts=2, base_delay=0.001))
+    assert len(calls) == 2
