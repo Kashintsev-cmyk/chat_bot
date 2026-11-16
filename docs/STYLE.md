@@ -62,7 +62,7 @@ L70–L74 — см. `docs/STYLE_EXAMPLES.md` §Backticks, 4-fence, rc, mass-edit
   target py312, select `E,F,W,I,UP,B,C4,SIM`, ignore `E501`;
   mypy `files = ["chat_bot"]`; pytest `asyncio_mode=auto`, `testpaths=["tests"]`,
   `addopts = -v --tb=short --strict-markers`.
-- Сервис: `deploy/chat-bot.service`, `ExecStart = .venv/bin/python -m chat_bot`,
+- Сервис: `deploy/chat_bot-bot.service`, `ExecStart = .venv/bin/python -m chat_bot`,
   `SyslogIdentifier=chat-bot`. Песочница `ProtectSystem=strict` +
   `ReadOnlyPaths` на `chat_bot/` и `.env`; **`ReadWritePaths` не задан** —
   при появлении персистентного состояния (SQLite) добавить явный путь,
