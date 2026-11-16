@@ -1,0 +1,57 @@
+[project]
+name = "chat_bot"
+version = "0.1.0"
+description = ""
+requires-python = ">=3.12"
+license = "LicenseRef-Proprietary"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+py-modules = ["main"]
+
+[tool.setuptools.packages.find]
+include = ["chat_bot*"]
+
+# Фрагмент для pyproject.toml нового проекта.
+# agent-coder scaffold подставляет source = ["<package>"] автоматически;
+# при ручном копировании замените source = ["chat_bot"] на имя пакета.
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+addopts = "-v --tb=short --strict-markers"
+markers = [
+    "slow: медленные тесты (skip: -m 'not slow')",
+    "integration: требуют внешних сервисов",
+]
+filterwarnings = [
+    "ignore::DeprecationWarning",
+]
+
+[tool.ruff]
+line-length = 88
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "C4", "SIM"]
+ignore = ["E501"]
+
+[tool.coverage.run]
+source = ["chat_bot"]
+branch = true
+omit = ["*/tests/*", "*/.venv/*", "*/__pycache__/*"]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = false
+exclude_lines = [
+    "pragma: no cover",
+    "if TYPE_CHECKING:",
+    "raise NotImplementedError",
+    "if __name__ == .__main__.:",
+    "\\.\\.\\.",
+]
