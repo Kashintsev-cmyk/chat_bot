@@ -181,6 +181,7 @@ class BotApp:
             keep_recent=s.keep_recent,
             summary_model=self.settings.summary_model,
             summarize=summarize,
+            long_context_threshold=_long_context_threshold(session),
         )
         if recent is not None:
             session.history = recent
@@ -347,6 +348,12 @@ class BotApp:
             get_model(session.settings.model),
             len(session.history),
         )
+
+
+def _long_context_threshold(session: Session) -> int:
+    """Порог удорожания input основной модели; 100K — если модель неизвестна."""
+    m = get_model(session.settings.model)
+    return m.capabilities.long_context_threshold if m else 100_000
 
 
 def _cost_footer(model: str, completion: Completion) -> str:

@@ -55,7 +55,12 @@ async def test_compress_returns_recent_and_stores_summary() -> None:
         return "  краткая сводка  "
 
     result = await compress(
-        state, history, keep_recent=4, summary_model="m-haiku", summarize=fake
+        state,
+        history,
+        keep_recent=4,
+        summary_model="m-haiku",
+        summarize=fake,
+        long_context_threshold=0,
     )
     assert result is not None
     assert len(result) < len(history)
@@ -75,7 +80,12 @@ async def test_compress_ptl_retry_drops_old_rounds() -> None:
         return "ok"
 
     result = await compress(
-        state, history, keep_recent=4, summary_model="m", summarize=fake
+        state,
+        history,
+        keep_recent=4,
+        summary_model="m",
+        summarize=fake,
+        long_context_threshold=0,
     )
     assert result is not None
     assert len(sizes) == 2
@@ -92,7 +102,12 @@ async def test_compress_failure_increments_streak_then_cooldown() -> None:
     for _ in range(2):
         assert (
             await compress(
-                state, history, keep_recent=4, summary_model="m", summarize=boom
+                state,
+                history,
+                keep_recent=4,
+                summary_model="m",
+                summarize=boom,
+                long_context_threshold=0,
             )
             is None
         )
@@ -107,7 +122,12 @@ async def test_compress_failure_increments_streak_then_cooldown() -> None:
 
     assert (
         await compress(
-            state, history, keep_recent=4, summary_model="m", summarize=never
+            state,
+            history,
+            keep_recent=4,
+            summary_model="m",
+            summarize=never,
+            long_context_threshold=0,
         )
         is None
     )
@@ -132,3 +152,55 @@ def test_build_context_without_system_or_summary() -> None:
 @pytest.mark.parametrize("n", [0, 1])
 def test_split_point_tiny_history(n: int) -> None:
     assert split_point(_dialog(n), keep_recent=1) is None
+
+
+# ---------- P1.1: триггер по токенам ----------
+
+from chat_bot.compression import (  # noqa: E402
+    estimate_tokens,
+    should_compress,
+)
+
+
+def _msgs(n: int, content: str = "x" * 30) -> list[Message]:
+    """n сообщений по len(content) символов (чередование user/assistant)."""
+    return [
+        Message(role="user" if i % 2 == 0 else "assistant", content=content)
+        for i in range(n)
+    ]
+
+
+def test_estimate_tokens_empty():
+    assert estimate_tokens([]) == 0
+
+
+def test_estimate_tokens_scales_linearly():
+    small = _msgs(10, "x" * 30)
+    big = _msgs(10, "x" * 300)
+    assert estimate_tokens(big) == 10 * estimate_tokens(small)
+
+
+def test_should_compress_below_min_total():
+    h = _msgs(MIN_TOTAL - 1, "x" * 10_000)
+    assert not should_compress(h, keep_recent=2, long_context_threshold=100_000)
+
+
+def test_should_compress_below_threshold():
+    h = _msgs(20, "x" * 30)  # ~200 токенов
+    assert not should_compress(h, keep_recent=4, long_context_threshold=100_000)
+
+
+def test_should_compress_above_threshold():
+    # 30 сообщений * 10_000 симв. // 3 = 100K токенов; порог 80K — триггер
+    h = _msgs(30, "x" * 10_000)
+    assert should_compress(h, keep_recent=6, long_context_threshold=100_000)
+
+
+def test_should_compress_respects_old_share():
+    h = _msgs(10, "x" * 100_000)  # keep_recent=9 → old_share=0.1
+    assert not should_compress(h, keep_recent=9, long_context_threshold=100_000)
+
+
+def test_should_compress_high_threshold_no_trigger():
+    h = _msgs(30, "x" * 10_000)  # ~100K токенов
+    assert not should_compress(h, keep_recent=6, long_context_threshold=1_000_000)

@@ -21,6 +21,8 @@ logger = logging.getLogger(__name__)
 
 MIN_TOTAL = 10  # минимум сообщений, при котором вообще имеет смысл сжимать
 MIN_OLD_SHARE = 0.2  # если старая часть меньше этой доли — сжатие не выгодно
+_TOKENS_PER_CHAR = 3  # грубая эвристика: 1 токен ≈ 3 символа (RU+EN)
+_COMPRESS_TRIGGER_RATIO = 0.8  # триггер по токенам: 80% long_context_threshold
 _PTL_MAX_RETRIES = 3
 _PTL_DROP_FRACTION = 0.2
 _MAX_FAIL_STREAK = 2
@@ -56,6 +58,31 @@ class CompressionState:
         self.cooldown = 0
         self.last_error = ""
         self.stats.clear()
+
+
+def estimate_tokens(messages: list[Message]) -> int:
+    """Грубая оценка токенов: len(content) / 3.
+
+    Не для биллинга (там — usage из RouterAI). Для триггера компрессии:
+    20-30%% погрешности компенсируются запасом _COMPRESS_TRIGGER_RATIO.
+    """
+    return sum(len(m.content) for m in messages) // _TOKENS_PER_CHAR
+
+
+def should_compress(
+    history: list[Message],
+    keep_recent: int,
+    long_context_threshold: int,
+    trigger_ratio: float = _COMPRESS_TRIGGER_RATIO,
+) -> bool:
+    """Пора ли сжимать: сообщений достаточно И токены близко к порогу удорожания.
+
+    long_context_threshold — из caps выбранной ОСНОВНОЙ модели (не суммаризатора):
+    компрессия защищает от удорожания input основного запроса.
+    """
+    if split_point(history, keep_recent) is None:
+        return False
+    return estimate_tokens(history) >= long_context_threshold * trigger_ratio
 
 
 def split_point(history: list[Message], keep_recent: int) -> int | None:
@@ -97,15 +124,22 @@ async def compress(
     summary_model: str,
     summarize: Summarizer,
     max_tokens: int = 2048,
+    long_context_threshold: int = 100_000,
 ) -> list[Message] | None:
     """Сжать историю. Возвращает новый список сообщений или None, если не сжато.
 
     При успехе обновляет state.summary. При ошибке — увеличивает fail_streak.
+
+    Триггер — по токенам (should_compress): защита от удорожания input при
+    превышении long_context_threshold основной модели (0.8 * threshold).
+    PTL-retry ниже — уже про переполнение контекста САМОГО суммаризатора.
     """
     if state.cooldown > 0:
         return None
+    if not should_compress(history, keep_recent, long_context_threshold):
+        return None
     cut = split_point(history, keep_recent)
-    if cut is None:
+    if cut is None:  # defensive: should_compress уже проверил
         return None
 
     old = history[:cut]
