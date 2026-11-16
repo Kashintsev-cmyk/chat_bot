@@ -13,10 +13,11 @@ from aiogram.filters import Command, CommandStart
 from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 
 from chat_bot import keyboards as kb
-from chat_bot.compression import build_context, compress
+from chat_bot.compression import compress
 from chat_bot.config import Settings
 from chat_bot.formatting import to_telegram_html
-from chat_bot.llm import Completion, LLMClient
+from chat_bot.llm import Completion, ContextLengthError, LLMClient
+from chat_bot.llm_retry import complete_with_ptl_retry
 from chat_bot.models import MODEL_IDS, get_model
 from chat_bot.pricing import estimate_cost
 from chat_bot.settings import (
@@ -137,19 +138,22 @@ class BotApp:
             try:
                 if s.compression_on:
                     await self._maybe_compress(session)
-                payload = build_context(
-                    session.compression,
-                    session.history,
-                    s.system,
-                )
-                completion = await self.llm.complete(
+                completion, session.history = await complete_with_ptl_retry(
+                    self.llm,
                     model=s.model,
-                    messages=payload,
+                    history=session.history,
+                    compression_state=session.compression,
+                    system=s.system,
                     max_tokens=s.max_tokens,
                     reasoning_effort=s.reasoning_effort,
                 )
             except asyncio.CancelledError:
                 raise
+            except ContextLengthError:
+                logger.exception("PTL exhausted (model=%s)", s.model)
+                session.history.pop()
+                await message.answer(ERROR_TEXT)
+                return
             except Exception:
                 logger.exception("LLM request failed (model=%s)", s.model)
                 # Не оставляем в истории вопрос без ответа.

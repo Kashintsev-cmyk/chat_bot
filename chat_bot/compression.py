@@ -4,7 +4,7 @@
 - сжимаем только если сообщений >= MIN_TOTAL и старая часть не слишком мала;
 - последние keep_recent сообщений остаются дословно;
 - при ошибке переполнения контекста суммаризатора отбрасываем самые старые
-  раунды (PTL-retry, до _PTL_MAX_RETRIES раз, по _PTL_DROP_FRACTION за раз);
+  раунды (PTL-retry, до PTL_MAX_RETRIES раз, по _PTL_DROP_FRACTION за раз);
 - после _MAX_FAIL_STREAK неудач подряд сжатие временно отключается.
 """
 
@@ -23,7 +23,7 @@ MIN_TOTAL = 10  # минимум сообщений, при котором во�
 MIN_OLD_SHARE = 0.2  # если старая часть меньше этой доли — сжатие не выгодно
 _TOKENS_PER_CHAR = 3  # грубая эвристика: 1 токен ≈ 3 символа (RU+EN)
 _COMPRESS_TRIGGER_RATIO = 0.8  # триггер по токенам: 80% long_context_threshold
-_PTL_MAX_RETRIES = 3
+PTL_MAX_RETRIES = 3
 _PTL_DROP_FRACTION = 0.2
 _MAX_FAIL_STREAK = 2
 _COOLDOWN_TURNS = 5  # сколько ходов пропускать сжатие после серии ошибок
@@ -110,7 +110,7 @@ def _transcript(messages: list[Message]) -> str:
     return "\n\n".join(lines)
 
 
-def _drop_oldest_rounds(old: list[Message]) -> list[Message]:
+def drop_oldest_rounds(old: list[Message]) -> list[Message]:
     """Отбросить самые старые раунды (пары user+assistant), не меньше одного."""
     rounds = len(old) // 2
     drop_rounds = max(1, int(rounds * _PTL_DROP_FRACTION))
@@ -146,7 +146,7 @@ async def compress(
     recent = history[cut:]
     previous = state.summary
 
-    for attempt in range(_PTL_MAX_RETRIES + 1):
+    for attempt in range(PTL_MAX_RETRIES + 1):
         prompt_body = _transcript(old)
         if previous:
             prompt_body = f"Предыдущая сводка:\n{previous}\n\n{prompt_body}"
@@ -157,9 +157,9 @@ async def compress(
         try:
             summary = await summarize(summary_model, messages, max_tokens)
         except ContextLengthError:
-            if attempt == _PTL_MAX_RETRIES or len(old) <= 2:
+            if attempt == PTL_MAX_RETRIES or len(old) <= 2:
                 break
-            old = _drop_oldest_rounds(old)
+            old = drop_oldest_rounds(old)
             logger.info("compression PTL retry %d: old=%d", attempt + 1, len(old))
             continue
         except LLMError as exc:

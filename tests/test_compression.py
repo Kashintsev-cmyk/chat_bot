@@ -204,3 +204,15 @@ def test_should_compress_respects_old_share():
 def test_should_compress_high_threshold_no_trigger():
     h = _msgs(30, "x" * 10_000)  # ~100K токенов
     assert not should_compress(h, keep_recent=6, long_context_threshold=1_000_000)
+
+
+# ---------- P1.1b: публичный drop_oldest_rounds ----------
+
+
+def test_drop_oldest_rounds_public() -> None:
+    from chat_bot.compression import drop_oldest_rounds
+
+    h = _dialog(10)  # 20 сообщений
+    dropped = drop_oldest_rounds(h)
+    assert len(dropped) < len(h)
+    assert len(dropped) >= 2
