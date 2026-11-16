@@ -1,0 +1,97 @@
+"""Конфигурация бота из переменных окружения."""
+
+from __future__ import annotations
+
+import os
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+
+from chat_bot.models import MODEL_IDS
+
+DEFAULT_BASE_URL = "https://routerai.ru/api/v1"
+DEFAULT_MODEL = "anthropic/claude-sonnet-5.5"
+DEFAULT_SUMMARY_MODEL = "anthropic/claude-haiku-5.5"
+
+
+def _parse_int(raw: str, name: str) -> int:
+    try:
+        return int(raw)
+    except ValueError as exc:
+        raise ValueError(f"{name}={raw!r} должен быть целым числом") from exc
+
+
+def _parse_user_ids(raw: str) -> frozenset[int]:
+    ids: set[int] = set()
+    for part in raw.split(","):
+        part = part.strip()
+        if part:
+            ids.add(_parse_int(part, "ALLOWED_USER_IDS"))
+    return frozenset(ids)
+
+
+def _parse_model(source: Mapping[str, str], name: str, default: str) -> str:
+    value = source.get(name, default).strip()
+    if value not in MODEL_IDS:
+        raise ValueError(f"{name}={value!r} нет в каталоге: {MODEL_IDS}")
+    return value
+
+
+@dataclass(frozen=True)
+class Settings:
+    bot_token: str
+    routerai_api_key: str
+    routerai_base_url: str = DEFAULT_BASE_URL
+    default_model: str = DEFAULT_MODEL
+    summary_model: str = DEFAULT_SUMMARY_MODEL
+    # Значения по умолчанию для новой сессии (пользователь меняет их в /settings).
+    default_max_tokens: int = 4096
+    default_compression_on: bool = True
+    default_keep_recent: int = 6
+    # Жёсткий потолок истории (сообщений), сверх порога сжатия.
+    max_history: int = 40
+    # Пустой набор = доступ открыт всем пользователям.
+    allowed_user_ids: frozenset[int] = field(default_factory=frozenset)
+
+    @classmethod
+    def from_env(cls, env: Mapping[str, str] | None = None) -> Settings:
+        source = os.environ if env is None else env
+
+        bot_token = source.get("BOT_TOKEN", "").strip()
+        api_key = source.get("ROUTERAI_API_KEY", "").strip()
+        missing = [
+            name
+            for name, value in (
+                ("BOT_TOKEN", bot_token),
+                ("ROUTERAI_API_KEY", api_key),
+            )
+            if not value
+        ]
+        if missing:
+            raise ValueError("Не заданы переменные окружения: " + ", ".join(missing))
+
+        max_tokens = _parse_int(source.get("MAX_TOKENS", "4096"), "MAX_TOKENS")
+        if max_tokens < 1:
+            raise ValueError("MAX_TOKENS должен быть >= 1")
+
+        keep_recent = _parse_int(source.get("KEEP_RECENT", "6"), "KEEP_RECENT")
+        if keep_recent < 1:
+            raise ValueError("KEEP_RECENT должен быть >= 1")
+
+        max_history = _parse_int(source.get("MAX_HISTORY", "40"), "MAX_HISTORY")
+        if max_history < 1:
+            raise ValueError("MAX_HISTORY должен быть >= 1")
+
+        compression = source.get("COMPRESSION_ON", "1").strip().lower()
+
+        return cls(
+            bot_token=bot_token,
+            routerai_api_key=api_key,
+            routerai_base_url=source.get("ROUTERAI_BASE_URL", DEFAULT_BASE_URL).strip(),
+            default_model=_parse_model(source, "DEFAULT_MODEL", DEFAULT_MODEL),
+            summary_model=_parse_model(source, "SUMMARY_MODEL", DEFAULT_SUMMARY_MODEL),
+            default_max_tokens=max_tokens,
+            default_compression_on=compression not in ("0", "false", "no", "off"),
+            default_keep_recent=keep_recent,
+            max_history=max_history,
+            allowed_user_ids=_parse_user_ids(source.get("ALLOWED_USER_IDS", "")),
+        )

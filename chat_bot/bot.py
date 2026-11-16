@@ -1,0 +1,352 @@
+"""Telegram-бот: команды, меню настроек, диалог с компрессией."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+
+from aiogram import Bot, Dispatcher, F, Router
+from aiogram.filters import Command, CommandStart
+from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
+
+from chat_bot import keyboards as kb
+from chat_bot.compression import build_context, compress
+from chat_bot.config import Settings
+from chat_bot.llm import LLMClient
+from chat_bot.models import MODELS, REASONING_OFF, ModelInfo, get_model
+from chat_bot.settings import (
+    KEEP_RECENT_CHOICES,
+    MAX_TOKENS_CHOICES,
+    SYSTEM_PROMPT_MAX_LEN,
+    UserSettings,
+)
+from chat_bot.state import Session, SessionStore
+
+logger = logging.getLogger(__name__)
+
+TELEGRAM_LIMIT = 4096
+ERROR_TEXT = "Не удалось получить ответ от модели. Попробуйте позже."
+DENIED_TEXT = "Доступ закрыт."
+
+
+def split_text(text: str, limit: int = TELEGRAM_LIMIT) -> list[str]:
+    """Разбить текст на куски не длиннее limit, по возможности по переносам строк."""
+    if limit < 1:
+        raise ValueError("limit должен быть >= 1")
+    chunks: list[str] = []
+    rest = text
+    while len(rest) > limit:
+        cut = rest.rfind("\n", 0, limit + 1)
+        if cut <= 0:
+            cut = limit
+        chunks.append(rest[:cut])
+        rest = rest[cut:].lstrip("\n")
+    if rest or not chunks:
+        chunks.append(rest)
+    return chunks
+
+
+class BotApp:
+    """Хендлеры бота. Зависимости передаются явно (удобно тестировать)."""
+
+    def __init__(self, settings: Settings, store: SessionStore, llm: LLMClient):
+        self.settings = settings
+        self.store = store
+        self.llm = llm
+
+    def _allowed(self, user_id: int | None) -> bool:
+        if not self.settings.allowed_user_ids:
+            return True
+        return user_id is not None and user_id in self.settings.allowed_user_ids
+
+    def build_router(self) -> Router:
+        router = Router(name="chat_bot")
+        self._register(router)
+        return router
+
+    def _register(self, router: Router) -> None:
+        @router.message(CommandStart())
+        async def on_start(message: Message) -> None:
+            if not self._allowed(_uid(message)):
+                await message.answer(DENIED_TEXT)
+                return
+            await message.answer(
+                "Привет! Я бот с моделями Claude 5.5.\n\n"
+                "/settings — модель и параметры\n"
+                "/reset — очистить историю диалога"
+            )
+
+        @router.message(Command("settings"))
+        async def on_settings(message: Message) -> None:
+            uid = _uid(message)
+            if not self._allowed(uid) or uid is None:
+                await message.answer(DENIED_TEXT)
+                return
+            session = self.store.get(uid)
+            await message.answer(
+                self._main_text(session),
+                reply_markup=kb.main_menu_keyboard(),
+            )
+
+        @router.message(Command("reset"))
+        async def on_reset(message: Message) -> None:
+            uid = _uid(message)
+            if not self._allowed(uid) or uid is None:
+                await message.answer(DENIED_TEXT)
+                return
+            session = self.store.get(uid)
+            async with session.lock:
+                session.reset_history()
+            await message.answer("История очищена.")
+
+        @router.callback_query(F.data.startswith("st:"))
+        async def on_menu(callback: CallbackQuery) -> None:
+            await self._on_menu(callback)
+
+        @router.message(F.text)
+        async def on_text(message: Message) -> None:
+            uid = _uid(message)
+            if not self._allowed(uid) or uid is None:
+                await message.answer(DENIED_TEXT)
+                return
+            session = self.store.get(uid)
+            text = message.text or ""
+
+            # Ожидаем ввод system prompt из меню.
+            if session.pending_input == "system":
+                session.pending_input = None
+                await self._save_system(message, session, text)
+                return
+
+            await self._chat(message, session, text)
+
+    # --- диалог --------------------------------------------------------------
+
+    async def _chat(self, message: Message, session: Session, text: str) -> None:
+        async with session.lock:
+            s = session.settings
+            session.add("user", text, self.store.max_history)
+            try:
+                if s.compression_on:
+                    await self._maybe_compress(session)
+                payload = build_context(
+                    session.compression,
+                    session.history,
+                    s.system,
+                )
+                answer = await self.llm.complete(
+                    model=s.model,
+                    messages=payload,
+                    max_tokens=s.max_tokens,
+                    reasoning_effort=s.reasoning_effort,
+                )
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.exception("LLM request failed (model=%s)", s.model)
+                # Не оставляем в истории вопрос без ответа.
+                session.history.pop()
+                await message.answer(ERROR_TEXT)
+                return
+            session.add("assistant", answer, self.store.max_history)
+
+        for chunk in split_text(answer or "(пустой ответ)"):
+            await message.answer(chunk)
+
+    async def _maybe_compress(self, session: Session) -> None:
+        """Сжать историю перед запросом, если она стала длинной."""
+        s = session.settings
+
+        async def summarize(
+            model: str, messages: list[dict[str, str]], max_tokens: int
+        ) -> str:
+            return await self.llm.complete(
+                model=model, messages=messages, max_tokens=max_tokens
+            )
+
+        session.compression.tick()
+        recent = await compress(
+            state=session.compression,
+            history=session.history,
+            keep_recent=s.keep_recent,
+            summary_model=self.settings.summary_model,
+            summarize=summarize,
+        )
+        if recent is not None:
+            session.history = recent
+
+    # --- меню ----------------------------------------------------------------
+
+    async def _on_menu(self, callback: CallbackQuery) -> None:
+        uid = callback.from_user.id
+        if not self._allowed(uid):
+            await callback.answer(DENIED_TEXT, show_alert=True)
+            return
+        session = self.store.get(uid)
+        data = callback.data or ""
+        msg = callback.message
+        if not isinstance(msg, Message):
+            await callback.answer()
+            return
+        s = session.settings
+
+        async def show(text: str, markup: InlineKeyboardMarkup) -> None:
+            await msg.edit_text(text, reply_markup=markup)
+            await callback.answer()
+
+        if data == kb.CB_MENU:
+            session.pending_input = None
+            await show(self._main_text(session), kb.main_menu_keyboard())
+        elif data == kb.CB_CLOSE:
+            await msg.delete()
+            await callback.answer()
+        elif data == kb.CB_MODELS:
+            current = get_model(s.model)
+            await show(kb.models_text(current), kb.models_keyboard(s.model))
+        elif data.startswith(kb.CB_MODEL_CARD):
+            idx = int(data[len(kb.CB_MODEL_CARD) :])
+            model = MODELS[idx]
+            await show(
+                kb.model_card_text(model, model.id == s.model),
+                kb.model_card_keyboard(idx, model.id == s.model),
+            )
+        elif data.startswith(kb.CB_MODEL):
+            idx = int(data[len(kb.CB_MODEL) :])
+            s.model = MODELS[idx].id
+            s.reasoning_effort = _clamp_reasoning(s.reasoning_effort, MODELS[idx])
+            await show(
+                kb.model_card_text(MODELS[idx], True),
+                kb.model_card_keyboard(idx, True),
+            )
+        elif data == kb.CB_REASONING:
+            info = get_model(s.model)
+            levels = info.capabilities.reasoning_levels if info else (REASONING_OFF,)
+            await show(
+                kb.reasoning_text(s.reasoning_effort, levels),
+                kb.reasoning_keyboard(s.reasoning_effort, levels),
+            )
+        elif data.startswith(kb.CB_REASONING_SET):
+            level = data[len(kb.CB_REASONING_SET) :]
+            info = get_model(s.model)
+            levels = info.capabilities.reasoning_levels if info else (REASONING_OFF,)
+            if level not in levels:
+                await callback.answer("Уровень недоступен.", show_alert=True)
+                return
+            s.reasoning_effort = level
+            await show(
+                kb.reasoning_text(level, levels),
+                kb.reasoning_keyboard(level, levels),
+            )
+        elif data == kb.CB_TOKENS:
+            await show(kb.tokens_text(s.max_tokens), kb.tokens_keyboard(s.max_tokens))
+        elif data.startswith(kb.CB_TOKENS_SET):
+            value = int(data[len(kb.CB_TOKENS_SET) :])
+            if value not in MAX_TOKENS_CHOICES:
+                await callback.answer("Недопустимое значение.", show_alert=True)
+                return
+            s.max_tokens = value
+            await show(kb.tokens_text(value), kb.tokens_keyboard(value))
+        elif data == kb.CB_COMPRESS:
+            await show(
+                kb.compression_text(s, bool(session.compression.summary)),
+                kb.compression_keyboard(s),
+            )
+        elif data == kb.CB_COMPRESS_TOGGLE:
+            s.compression_on = not s.compression_on
+            await show(
+                kb.compression_text(s, bool(session.compression.summary)),
+                kb.compression_keyboard(s),
+            )
+        elif data.startswith(kb.CB_KEEP_SET):
+            value = int(data[len(kb.CB_KEEP_SET) :])
+            if value not in KEEP_RECENT_CHOICES:
+                await callback.answer("Недопустимое значение.", show_alert=True)
+                return
+            s.keep_recent = value
+            await show(
+                kb.compression_text(s, bool(session.compression.summary)),
+                kb.compression_keyboard(s),
+            )
+        elif data == kb.CB_SYSTEM:
+            await show(kb.system_text(s), kb.system_keyboard())
+        elif data == kb.CB_SYSTEM_SET:
+            session.pending_input = "system"
+            await msg.answer(
+                f"Отправьте новый system prompt (до {SYSTEM_PROMPT_MAX_LEN} символов)."
+            )
+            await callback.answer()
+        elif data == kb.CB_SYSTEM_CLEAR:
+            s.system = ""
+            await show(kb.system_text(s), kb.system_keyboard())
+        elif data == kb.CB_HISTORY_CLEAR:
+            async with session.lock:
+                session.reset_history()
+            await callback.answer("История очищена.")
+            await show(self._main_text(session), kb.main_menu_keyboard())
+        elif data == kb.CB_RESET:
+            await show(
+                "Сбросить все настройки к значениям по умолчанию?",
+                kb.reset_confirm_keyboard(),
+            )
+        elif data == kb.CB_RESET_CONFIRM:
+            async with session.lock:
+                session.reset_settings()
+                session.reset_history()
+            await show(self._main_text(session), kb.main_menu_keyboard())
+        else:
+            await callback.answer()
+
+    async def _save_system(self, message: Message, session: Session, text: str) -> None:
+        if len(text) > SYSTEM_PROMPT_MAX_LEN:
+            await message.answer(
+                f"Слишком длинно: максимум {SYSTEM_PROMPT_MAX_LEN} символов."
+            )
+            session.pending_input = "system"
+            return
+        session.settings.system = text.strip()
+        await message.answer(
+            "System prompt сохранён.",
+            reply_markup=kb.main_menu_keyboard(),
+        )
+
+    def _main_text(self, session: Session) -> str:
+        return kb.settings_text(
+            session.settings,
+            get_model(session.settings.model),
+            len(session.history),
+        )
+
+
+def _clamp_reasoning(level: str, model: ModelInfo) -> str:
+    """Если новая модель не поддерживает текущий reasoning — сбросить в none."""
+    if level in model.capabilities.reasoning_levels:
+        return level
+    return REASONING_OFF
+
+
+def _uid(message: Message) -> int | None:
+    user = message.from_user
+    return user.id if user is not None else None
+
+
+async def run_bot(settings: Settings) -> None:
+    bot = Bot(token=settings.bot_token)
+    defaults = UserSettings(
+        model=settings.default_model,
+        max_tokens=settings.default_max_tokens,
+        compression_on=settings.default_compression_on,
+        keep_recent=settings.default_keep_recent,
+    )
+    store = SessionStore(defaults=defaults, max_history=settings.max_history)
+    llm = LLMClient(
+        api_key=settings.routerai_api_key,
+        base_url=settings.routerai_base_url,
+    )
+    app = BotApp(settings, store, llm)
+    dp = Dispatcher()
+    dp.include_router(app.build_router())
+    try:
+        await dp.start_polling(bot)
+    finally:
+        await llm.close()
+        await bot.session.close()

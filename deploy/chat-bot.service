@@ -1,0 +1,39 @@
+[Unit]
+Description=chat_bot Telegram bot (Claude Haiku / Sonnet / Opus via RouterAI)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=botuser
+Group=botuser
+WorkingDirectory=/home/botuser/bots/chat_bot
+Environment=PATH=/home/botuser/bots/chat_bot/.venv/bin:/usr/local/bin:/usr/bin:/bin
+Environment=PYTHONUNBUFFERED=1
+EnvironmentFile=/home/botuser/bots/chat_bot/.env
+ExecStart=/home/botuser/bots/chat_bot/.venv/bin/python -m chat_bot
+Restart=on-failure
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=chat-bot
+
+# Песочница
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+
+# Что боту разрешено писать: только собственная директория состояния, если появится.
+# Код и .env — только чтение.
+ReadOnlyPaths=/home/botuser/bots/chat_bot/chat_bot
+ReadOnlyPaths=/home/botuser/bots/chat_bot/.env
+
+[Install]
+WantedBy=multi-user.target

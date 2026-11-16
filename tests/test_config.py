@@ -1,0 +1,75 @@
+"""Загрузка настроек из окружения."""
+
+from __future__ import annotations
+
+import pytest
+
+from chat_bot.config import DEFAULT_BASE_URL, DEFAULT_MODEL, Settings
+
+BASE_ENV = {"BOT_TOKEN": "123:abc", "ROUTERAI_API_KEY": "key"}
+
+
+def test_defaults() -> None:
+    settings = Settings.from_env(BASE_ENV)
+    assert settings.bot_token == "123:abc"
+    assert settings.routerai_api_key == "key"
+    assert settings.routerai_base_url == DEFAULT_BASE_URL
+    assert settings.default_model == DEFAULT_MODEL
+    assert settings.allowed_user_ids == frozenset()
+
+
+def test_missing_required_vars() -> None:
+    with pytest.raises(ValueError, match="BOT_TOKEN"):
+        Settings.from_env({"ROUTERAI_API_KEY": "key"})
+    with pytest.raises(ValueError, match="ROUTERAI_API_KEY"):
+        Settings.from_env({"BOT_TOKEN": "t"})
+
+
+def test_unknown_default_model_rejected() -> None:
+    env = {**BASE_ENV, "DEFAULT_MODEL": "openai/gpt-4o"}
+    with pytest.raises(ValueError, match="DEFAULT_MODEL"):
+        Settings.from_env(env)
+
+
+def test_allowed_user_ids_parsed() -> None:
+    env = {**BASE_ENV, "ALLOWED_USER_IDS": " 1, 2 ,,3 "}
+    settings = Settings.from_env(env)
+    assert settings.allowed_user_ids == frozenset({1, 2, 3})
+
+
+def test_allowed_user_ids_invalid() -> None:
+    env = {**BASE_ENV, "ALLOWED_USER_IDS": "1,abc"}
+    with pytest.raises(ValueError, match="ALLOWED_USER_IDS"):
+        Settings.from_env(env)
+
+
+def test_max_history_must_be_positive() -> None:
+    env = {**BASE_ENV, "MAX_HISTORY": "0"}
+    with pytest.raises(ValueError, match="MAX_HISTORY"):
+        Settings.from_env(env)
+
+
+def test_max_history_not_int() -> None:
+    env = {**BASE_ENV, "MAX_HISTORY": "many"}
+    with pytest.raises(ValueError, match="MAX_HISTORY"):
+        Settings.from_env(env)
+
+
+def test_compression_defaults_and_toggle() -> None:
+    settings = Settings.from_env(BASE_ENV)
+    assert settings.default_compression_on is True
+    assert settings.default_keep_recent == 6
+    off = Settings.from_env({**BASE_ENV, "COMPRESSION_ON": "0"})
+    assert off.default_compression_on is False
+
+
+def test_summary_model_must_be_in_catalog() -> None:
+    env = {**BASE_ENV, "SUMMARY_MODEL": "openai/gpt-4o"}
+    with pytest.raises(ValueError, match="SUMMARY_MODEL"):
+        Settings.from_env(env)
+
+
+def test_keep_recent_must_be_positive() -> None:
+    env = {**BASE_ENV, "KEEP_RECENT": "0"}
+    with pytest.raises(ValueError, match="KEEP_RECENT"):
+        Settings.from_env(env)

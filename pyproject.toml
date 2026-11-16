@@ -4,6 +4,11 @@ version = "0.1.0"
 description = ""
 requires-python = ">=3.12"
 license = "LicenseRef-Proprietary"
+dependencies = [
+    "aiogram>=3.13,<4",
+    "openai>=1.40",
+    "python-dotenv>=1.0",
+]
 
 [build-system]
 requires = ["setuptools>=68"]
