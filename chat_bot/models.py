@@ -1,19 +1,65 @@
-"""Каталог моделей (RouterAI) и их возможности."""
+"""Каталог моделей (RouterAI) и их возможности.
+
+Источник правды — /v1/models + behavioural probe (docs/capabilities.json),
+снято 2026-11-16. При обновлении каталога RouterAI — перегенерировать
+capabilities.json и обновить таблицу здесь.
+
+Известные особенности (probe):
+- Claude 5.5: RouterAI принимает все 5 уровней reasoning_effort, но
+  reasoning_tokens в usage не репортит (всегда 0), а cost не монотонен по
+  effort на сложных задачах (Opus: low=0.398, xhigh=0.328). reasoning_effort
+  работает (ping: 0.05→0.22), но cost — НЕ индикатор глубины.
+- DeepSeek Pro: только текст (без vision/file/web), полный sampling.
+- DeepSeek Flash: text+image, без file и web, полный sampling.
+- OpenAI 5.5 / Claude 5.5: temperature/top_p не в supported_parameters
+  (400 при не-дефолтном значении) — не передаём.
+- web_search: есть в pricing у всех, кроме DeepSeek. UI — P2 (tool-loop).
+"""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 
-# Уровни reasoning для Claude 5.5 (chat completions, поле reasoning_effort).
-CLAUDE_REASONING_LEVELS: tuple[str, ...] = ("none", "low", "medium", "high", "max")
-REASONING_OFF = "none"
+# Все 8 моделей принимают эти уровни (probe подтвердил на 5 уровнях).
+UNIVERSAL_REASONING_LEVELS: tuple[str, ...] = (
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max",
+)
+
+# Sampling-параметры, которые принимает DeepSeek (полный набор из probe).
+DEEPSEEK_SAMPLING: frozenset[str] = frozenset(
+    {
+        "temperature",
+        "top_p",
+        "top_k",
+        "frequency_penalty",
+        "presence_penalty",
+        "repetition_penalty",
+        "min_p",
+        "logit_bias",
+    }
+)
 
 
 @dataclass(frozen=True)
 class ModelCapabilities:
-    # Допустимые значения reasoning_effort. temperature/top_p не используем:
-    # Claude 4.7+ отвергает их (не-дефолтное значение = 400).
-    reasoning_levels: tuple[str, ...]
+    reasoning_levels: tuple[str, ...] = ()
+    vision: bool = False
+    file_input: bool = False
+    tools: bool = False
+    web_search: bool = False
+    structured_outputs: bool = True
+    sampling_controls: frozenset[str] = frozenset()
+    context_window: int = 0
+    long_context_threshold: int = 100_000  # выше — цена растёт (placeholder)
+    max_output_tokens: int = 128_000  # placeholder, не верифицирован
+
+    @property
+    def reasoning(self) -> bool:
+        return bool(self.reasoning_levels)
 
 
 @dataclass(frozen=True)
@@ -21,47 +67,126 @@ class ModelInfo:
     id: str
     title: str
     description: str
+    tier: str  # "fast" | "balanced" | "premium"
     capabilities: ModelCapabilities
 
 
-_CLAUDE_CAPS = ModelCapabilities(reasoning_levels=CLAUDE_REASONING_LEVELS)
+def _caps(
+    *,
+    reasoning: bool = True,
+    vision: bool = True,
+    file_input: bool = True,
+    tools: bool = True,
+    web_search: bool = True,
+    structured_outputs: bool = True,
+    sampling_controls: frozenset[str] = frozenset(),
+    context_window: int = 1_000_000,
+    long_context_threshold: int = 100_000,
+) -> ModelCapabilities:
+    return ModelCapabilities(
+        reasoning_levels=UNIVERSAL_REASONING_LEVELS if reasoning else (),
+        vision=vision,
+        file_input=file_input,
+        tools=tools,
+        web_search=web_search,
+        structured_outputs=structured_outputs,
+        sampling_controls=sampling_controls,
+        context_window=context_window,
+        long_context_threshold=long_context_threshold,
+    )
 
-# Порядок = порядок кнопок в меню моделей.
-MODELS: tuple[ModelInfo, ...] = (
-    ModelInfo(
+
+# Порядок = порядок групп в меню (fast → balanced → premium).
+MODELS: dict[str, ModelInfo] = {
+    # --- 🚀 fast ---
+    "deepseek/deepseek-v4.1-flash-1017": ModelInfo(
+        id="deepseek/deepseek-v4.1-flash-1017",
+        title="DeepSeek V4.1 Flash",
+        description="Самая дешёвая. Быстрая, vision, без file/web.",
+        tier="fast",
+        capabilities=_caps(
+            file_input=False,
+            web_search=False,
+            sampling_controls=DEEPSEEK_SAMPLING,
+            context_window=1_048_576,
+            long_context_threshold=128_000,
+        ),
+    ),
+    "anthropic/claude-haiku-5.5": ModelInfo(
         id="anthropic/claude-haiku-5.5",
         title="Claude Haiku 5.5",
         description="Быстрая и дешёвая. Простые вопросы, черновики, сводки.",
-        capabilities=_CLAUDE_CAPS,
+        tier="fast",
+        capabilities=_caps(context_window=1_000_000),
     ),
-    ModelInfo(
+    "openai/gpt-6-luna-pro": ModelInfo(
+        id="openai/gpt-6-luna-pro",
+        title="GPT-6 Luna Pro",
+        description="Цена как у Haiku, но реальный reasoning и полный toolset.",
+        tier="fast",
+        capabilities=_caps(context_window=1_050_000),
+    ),
+    # --- ⚖️ balanced ---
+    "deepseek/deepseek-v4-pro-0813": ModelInfo(
+        id="deepseek/deepseek-v4-pro-0813",
+        title="DeepSeek V4 Pro",
+        description="Средняя цена. Только текст и tools (без vision/web).",
+        tier="balanced",
+        capabilities=_caps(
+            vision=False,
+            file_input=False,
+            web_search=False,
+            sampling_controls=DEEPSEEK_SAMPLING,
+            context_window=1_048_576,
+            long_context_threshold=128_000,
+        ),
+    ),
+    "openai/gpt-6.1-terra-pro": ModelInfo(
+        id="openai/gpt-6.1-terra-pro",
+        title="GPT-6.1 Terra Pro",
+        description="Дорогая, полный toolset, сильный reasoning.",
+        tier="balanced",
+        capabilities=_caps(context_window=1_050_000),
+    ),
+    "anthropic/claude-sonnet-5.5": ModelInfo(
         id="anthropic/claude-sonnet-5.5",
         title="Claude Sonnet 5.5",
-        description="Баланс скорости и качества. Подходит для большинства задач.",
-        capabilities=_CLAUDE_CAPS,
+        description="Баланс скорости и качества. Большинство задач.",
+        tier="balanced",
+        capabilities=_caps(context_window=1_000_000),
     ),
-    ModelInfo(
+    "openai/gpt-6.1-sol-pro": ModelInfo(
+        id="openai/gpt-6.1-sol-pro",
+        title="GPT-6.1 Sol Pro",
+        description="Топовая OpenAI. Дорогая, полный toolset.",
+        tier="balanced",
+        capabilities=_caps(context_window=1_050_000),
+    ),
+    # --- 💎 premium ---
+    "anthropic/claude-opus-5.5": ModelInfo(
         id="anthropic/claude-opus-5.5",
         title="Claude Opus 5.5",
-        description="Максимальное качество. Сложный анализ и код, медленнее и дороже.",
-        capabilities=_CLAUDE_CAPS,
+        description="Максимальное качество. Сложный анализ и код.",
+        tier="premium",
+        capabilities=_caps(context_window=1_000_000),
     ),
-)
+}
 
-MODEL_IDS: tuple[str, ...] = tuple(m.id for m in MODELS)
+MODEL_IDS: tuple[str, ...] = tuple(MODELS)
+TIERS: tuple[str, ...] = ("fast", "balanced", "premium")
+TIER_TITLES: dict[str, str] = {
+    "fast": "🚀 Быстрые",
+    "balanced": "⚖️ Сбалансированные",
+    "premium": "💎 Мощные",
+}
 
 
 def get_model(model_id: str) -> ModelInfo | None:
-    """Описание модели по id или None, если её нет в каталоге."""
-    for model in MODELS:
-        if model.id == model_id:
-            return model
-    return None
+    return MODELS.get(model_id)
 
 
 def model_index(model_id: str) -> int | None:
-    """Позиция модели в каталоге (нужна для коротких callback_data)."""
-    for idx, model in enumerate(MODELS):
-        if model.id == model_id:
-            return idx
-    return None
+    try:
+        return list(MODELS).index(model_id)
+    except ValueError:
+        return None

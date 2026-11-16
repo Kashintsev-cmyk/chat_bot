@@ -1,28 +1,74 @@
-"""Каталог моделей."""
-
-from __future__ import annotations
-
-from chat_bot.models import MODEL_IDS, MODELS, get_model
-
-
-def test_catalog_has_three_claude_55_models() -> None:
-    assert MODEL_IDS == (
-        "anthropic/claude-haiku-5.5",
-        "anthropic/claude-sonnet-5.5",
-        "anthropic/claude-opus-5.5",
-    )
-    assert len(MODELS) == 3
+from chat_bot.models import (
+    MODEL_IDS,
+    MODELS,
+    TIERS,
+    get_model,
+)
 
 
-def test_ids_are_unique() -> None:
+def test_model_count():
+    assert len(MODELS) == 8
+
+
+def test_unique_ids():
     assert len(set(MODEL_IDS)) == len(MODEL_IDS)
 
 
-def test_get_model_known() -> None:
-    model = get_model("anthropic/claude-opus-5.5")
-    assert model is not None
-    assert model.title == "Claude Opus 5.5"
+def test_valid_tier():
+    for m in MODELS.values():
+        assert m.tier in TIERS
 
 
-def test_get_model_unknown() -> None:
-    assert get_model("openai/gpt-4o") is None
+def test_all_models_have_reasoning():
+    for m in MODELS.values():
+        assert m.capabilities.reasoning
+        assert m.capabilities.reasoning_levels[0] == "low"
+
+
+def test_deepseek_pro_text_only():
+    m = get_model("deepseek/deepseek-v4-pro-0813")
+    assert not m.capabilities.vision
+    assert not m.capabilities.file_input
+    assert not m.capabilities.web_search
+
+
+def test_deepseek_flash_no_file_no_web():
+    m = get_model("deepseek/deepseek-v4.1-flash-1017")
+    assert m.capabilities.vision
+    assert not m.capabilities.file_input
+    assert not m.capabilities.web_search
+
+
+def test_sampling_controls_only_deepseek():
+    for mid, m in MODELS.items():
+        if mid.startswith("deepseek/"):
+            assert "temperature" in m.capabilities.sampling_controls, mid
+        else:
+            assert not m.capabilities.sampling_controls, mid
+
+
+def test_tier_a_distribution():
+    counts = dict.fromkeys(TIERS, 0)
+    for m in MODELS.values():
+        counts[m.tier] += 1
+    assert counts == {"fast": 3, "balanced": 4, "premium": 1}
+
+
+def test_premium_is_opus_only():
+    premium = [m for m in MODELS.values() if m.tier == "premium"]
+    assert len(premium) == 1
+    assert premium[0].id == "anthropic/claude-opus-5.5"
+
+
+def test_sol_pro_in_balanced():
+    assert get_model("openai/gpt-6.1-sol-pro").tier == "balanced"
+
+
+def test_long_context_threshold_reasonable():
+    for m in MODELS.values():
+        assert m.capabilities.long_context_threshold > 0
+        assert m.capabilities.long_context_threshold <= m.capabilities.context_window
+
+
+def test_get_model_unknown():
+    assert get_model("nope/nope") is None
