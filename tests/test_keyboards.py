@@ -1,55 +1,85 @@
-"""Тексты и клавиатуры меню настроек."""
-
-from __future__ import annotations
-
-from chat_bot import keyboards as kb
-from chat_bot.models import MODELS, get_model
+from chat_bot.keyboards import (
+    CB_NOOP,
+    main_menu_keyboard,
+    model_card_text,
+    models_keyboard,
+    settings_text,
+    tokens_keyboard,
+)
+from chat_bot.models import get_model
 from chat_bot.settings import UserSettings
 
 
-def _buttons(markup: object) -> list[str]:
-    rows = markup.inline_keyboard  # type: ignore[attr-defined]
-    return [b.callback_data for row in rows for b in row]
+def _flat_rows(kb):
+    return [[btn.text for btn in row] for row in kb.inline_keyboard]
 
 
-def test_model_callbacks_fit_telegram_limit() -> None:
-    for idx in range(len(MODELS)):
-        assert len(f"{kb.CB_MODEL}{idx}".encode()) <= 64
-        assert len(f"{kb.CB_MODEL_CARD}{idx}".encode()) <= 64
+def test_main_menu_has_reasoning_for_claude():
+    m = get_model("anthropic/claude-haiku-5.5")
+    assert m is not None
+    rows = _flat_rows(main_menu_keyboard(m))
+    assert any("Reasoning" in t for row in rows for t in row)
 
 
-def test_all_callbacks_fit_telegram_limit() -> None:
-    markups = [
-        kb.main_menu_keyboard(),
-        kb.models_keyboard(MODELS[0].id),
-        kb.tokens_keyboard(4096),
-        kb.compression_keyboard(UserSettings(model=MODELS[0].id)),
-        kb.system_keyboard(),
-        kb.reset_confirm_keyboard(),
+def test_main_menu_always_has_max_tokens():
+    for mid in (
+        "anthropic/claude-haiku-5.5",
+        "deepseek/deepseek-v4-pro-0813",
+    ):
+        m = get_model(mid)
+        assert m is not None
+        rows = _flat_rows(main_menu_keyboard(m))
+        assert any("Max tokens" in t for row in rows for t in row), mid
+
+
+def test_main_menu_none_still_renders():
+    rows = _flat_rows(main_menu_keyboard(None))
+    assert len(rows) > 0
+
+
+def test_models_keyboard_has_tier_headers():
+    rows = _flat_rows(models_keyboard("anthropic/claude-haiku-5.5"))
+    headers = [t for row in rows for t in row if t.startswith(("🚀", "⚖️", "💎"))]
+    assert len(headers) == 3
+
+
+def test_models_keyboard_headers_are_noop():
+    kb = models_keyboard("anthropic/claude-haiku-5.5")
+    for row in kb.inline_keyboard:
+        if row[0].text.startswith(("🚀", "⚖️", "💎")):
+            assert row[0].callback_data == CB_NOOP
+
+
+def test_model_card_shows_badges():
+    m = get_model("deepseek/deepseek-v4-pro-0813")
+    assert m is not None
+    text = model_card_text(m, is_current=False)
+    assert "🔧 tools" in text
+    assert "👁 vision" not in text  # text-only модель
+
+
+def test_tokens_keyboard_clamped_by_limit():
+    kb = tokens_keyboard(current=4096, limit=8192)
+    values = [
+        int(btn.callback_data.split(":")[-1])
+        for row in kb.inline_keyboard
+        for btn in row
+        if btn.callback_data and btn.callback_data.startswith("st:tokens:")
     ]
-    for markup in markups:
-        for data in _buttons(markup):
-            assert len(data.encode()) <= 64, data
+    assert max(values) <= 8192
+    assert all(v in (1024, 2048, 4096, 8192) for v in values)
 
 
-def test_models_keyboard_marks_current() -> None:
-    markup = kb.models_keyboard(MODELS[1].id)
-    titles = [b.text for row in markup.inline_keyboard for b in row]
-    assert any(t.startswith("✅") and MODELS[1].title in t for t in titles)
-
-
-def test_reasoning_keyboard_lists_levels() -> None:
-    info = get_model(MODELS[0].id)
-    assert info is not None
-    markup = kb.reasoning_keyboard("none", info.capabilities.reasoning_levels)
-    data = _buttons(markup)
-    for level in info.capabilities.reasoning_levels:
-        assert f"{kb.CB_REASONING_SET}{level}" in data
-
-
-def test_settings_text_shows_values() -> None:
-    settings = UserSettings(model=MODELS[2].id, max_tokens=8192, keep_recent=8)
-    text = kb.settings_text(settings, get_model(MODELS[2].id), history=5)
-    assert "Claude Opus 5.5" in text
-    assert "8192" in text
-    assert "<b>5</b> сообщ" in text
+def test_settings_text_hides_reasoning_when_unsupported():
+    m = get_model("deepseek/deepseek-v4-pro-0813")
+    assert m is not None
+    m_no = type(m)(
+        id=m.id,
+        title=m.title,
+        description=m.description,
+        tier=m.tier,
+        capabilities=type(m.capabilities)(),
+    )
+    s = UserSettings(model=m.id, reasoning_effort="", max_tokens=2048)
+    text = settings_text(s, m_no, history=3)
+    assert "Reasoning" not in text

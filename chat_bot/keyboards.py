@@ -4,20 +4,27 @@ from __future__ import annotations
 
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
-from chat_bot.models import MODELS, ModelInfo
+from chat_bot.models import (
+    MODEL_IDS,
+    MODELS,
+    TIER_TITLES,
+    TIERS,
+    ModelInfo,
+)
 from chat_bot.settings import KEEP_RECENT_CHOICES, MAX_TOKENS_CHOICES, UserSettings
 
 REASONING_LABELS: dict[str, str] = {
-    "none": "⚪ none — без раздумий",
     "low": "🟢 low — быстро",
     "medium": "🟡 medium — баланс",
     "high": "🟠 high — глубоко",
-    "max": "🔴 max — максимум",
+    "xhigh": "🔴 xhigh — очень глубоко",
+    "max": "🟣 max — максимум",
 }
 
 # Короткие имена callback'ов: префиксы + индекс, чтобы уложиться в 64 байта.
 CB_MENU = "st:menu"
 CB_CLOSE = "st:close"
+CB_NOOP = "st:noop"
 CB_MODELS = "st:models"
 CB_MODEL = "st:model:"  # + индекс модели
 CB_MODEL_CARD = "st:card:"  # + индекс модели
@@ -45,32 +52,61 @@ def _mark(active: bool, text: str) -> str:
     return f"✅ {text}" if active else text
 
 
+def _caps_badges(model: ModelInfo | None) -> str:
+    if model is None:
+        return "—"
+    caps = model.capabilities
+    parts: list[str] = []
+    if caps.reasoning:
+        parts.append("🧠 reasoning")
+    if caps.vision:
+        parts.append("👁 vision")
+    if caps.file_input:
+        parts.append("📄 file")
+    if caps.tools:
+        parts.append("🔧 tools")
+    if caps.web_search:
+        parts.append("🌐 web")
+    if caps.sampling_controls:
+        parts.append("🎛 sampling")
+    return " · ".join(parts) if parts else "—"
+
+
 def settings_text(settings: UserSettings, model: ModelInfo | None, history: int) -> str:
     title = model.title if model else settings.model
     system = "задан" if settings.system else "нет"
     compress = "вкл" if settings.compression_on else "выкл"
-    return (
-        "⚙️ <b>Настройки</b>\n\n"
-        f"🤖 Модель: <b>{title}</b>\n"
-        f"💭 Reasoning: <b>{settings.reasoning_effort}</b>\n"
-        f"📏 Max tokens: <b>{settings.max_tokens}</b>\n"
-        f"🧾 История: <b>{history}</b> сообщ.\n"
-        f"🗜 Сжатие: <b>{compress}</b> (последние {settings.keep_recent})\n"
-        f"📝 System prompt: <b>{system}</b>"
-    )
+    lines = [
+        "⚙️ <b>Настройки</b>\n",
+        f"🤖 Модель: <b>{title}</b>",
+    ]
+    if model is not None and model.capabilities.reasoning:
+        lines.append(f"💭 Reasoning: <b>{settings.reasoning_effort or '—'}</b>")
+    lines.append(f"📏 Max tokens: <b>{settings.max_tokens}</b>")
+    lines.append(f"🧾 История: <b>{history}</b> сообщ.")
+    lines.append(f"🗜 Сжатие: <b>{compress}</b> (последние {settings.keep_recent})")
+    lines.append(f"📝 System prompt: <b>{system}</b>")
+    return "\n".join(lines)
 
 
-def main_menu_keyboard() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
-            [_btn("🤖 Модель", CB_MODELS)],
-            [_btn("💭 Reasoning", CB_REASONING), _btn("📏 Max tokens", CB_TOKENS)],
-            [_btn("🗜 Сжатие", CB_COMPRESS), _btn("📝 System prompt", CB_SYSTEM)],
-            [_btn("🧹 Очистить историю", CB_HISTORY_CLEAR)],
-            [_btn("♻️ Сбросить настройки", CB_RESET)],
-            [_btn("✖️ Закрыть", CB_CLOSE)],
-        ]
-    )
+def main_menu_keyboard(model: ModelInfo | None) -> InlineKeyboardMarkup:
+    rows: list[list[InlineKeyboardButton]] = [[_btn("🤖 Модель", CB_MODELS)]]
+    if model is not None and model.capabilities.reasoning:
+        rows.append(
+            [
+                _btn("💭 Reasoning", CB_REASONING),
+                _btn("📏 Max tokens", CB_TOKENS),
+            ]
+        )
+    else:
+        rows.append([_btn("📏 Max tokens", CB_TOKENS)])
+    rows += [
+        [_btn("🗜 Сжатие", CB_COMPRESS), _btn("📝 System prompt", CB_SYSTEM)],
+        [_btn("🧹 Очистить историю", CB_HISTORY_CLEAR)],
+        [_btn("♻️ Сбросить настройки", CB_RESET)],
+        [_btn("✖️ Закрыть", CB_CLOSE)],
+    ]
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 def models_text(current: ModelInfo | None) -> str:
@@ -79,27 +115,34 @@ def models_text(current: ModelInfo | None) -> str:
 
 
 def models_keyboard(current_id: str) -> InlineKeyboardMarkup:
-    rows = []
-    for idx, model in enumerate(MODELS):
-        rows.append(
-            [
-                _btn(
-                    _mark(model.id == current_id, model.title),
-                    f"{CB_MODEL_CARD}{idx}",
-                )
-            ]
-        )
+    rows: list[list[InlineKeyboardButton]] = []
+    for tier in TIERS:
+        rows.append([_btn(TIER_TITLES[tier], CB_NOOP)])
+        for idx, mid in enumerate(MODEL_IDS):
+            m = MODELS[mid]
+            if m.tier != tier:
+                continue
+            rows.append(
+                [_btn(_mark(mid == current_id, m.title), f"{CB_MODEL_CARD}{idx}")]
+            )
     rows.append([_btn("⬅️ Назад", CB_MENU)])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 def model_card_text(model: ModelInfo, is_current: bool) -> str:
     state = "выбрана" if is_current else "не выбрана"
-    return f"🤖 <b>{model.title}</b>\n\n{model.description}\n\nСтатус: {state}"
+    ctx = f"{model.capabilities.context_window:,}".replace(",", " ")
+    return (
+        f"🤖 <b>{model.title}</b>\n\n"
+        f"{model.description}\n\n"
+        f"{_caps_badges(model)}\n"
+        f"📊 Контекст: {ctx} токенов\n"
+        f"Статус: {state}"
+    )
 
 
 def model_card_keyboard(idx: int, is_current: bool) -> InlineKeyboardMarkup:
-    rows = []
+    rows: list[list[InlineKeyboardButton]] = []
     if not is_current:
         rows.append([_btn("✅ Выбрать эту модель", f"{CB_MODEL}{idx}")])
     rows.append([_btn("⬅️ К списку", CB_MODELS)])
@@ -109,13 +152,13 @@ def model_card_keyboard(idx: int, is_current: bool) -> InlineKeyboardMarkup:
 def reasoning_text(current: str, levels: tuple[str, ...]) -> str:
     return (
         "💭 <b>Уровень reasoning</b>\n\n"
-        f"Текущий: <b>{current}</b>\n"
-        f"Доступно: {', '.join(levels)}"
+        f"Текущий: <b>{current or '—'}</b>\n"
+        f"Доступно: {', '.join(levels) if levels else '—'}"
     )
 
 
 def reasoning_keyboard(current: str, levels: tuple[str, ...]) -> InlineKeyboardMarkup:
-    rows = []
+    rows: list[list[InlineKeyboardButton]] = []
     for level in levels:
         label = REASONING_LABELS.get(level, level)
         rows.append(
@@ -125,14 +168,18 @@ def reasoning_keyboard(current: str, levels: tuple[str, ...]) -> InlineKeyboardM
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def tokens_text(current: int) -> str:
-    return f"📏 <b>Max tokens (лимит ответа)</b>\n\nТекущий: <b>{current}</b>"
+def tokens_text(current: int, limit: int) -> str:
+    return (
+        "📏 <b>Max tokens (лимит ответа)</b>\n\n"
+        f"Текущий: <b>{current}</b>\n"
+        f"Потолок модели: <b>{limit}</b>"
+    )
 
 
-def tokens_keyboard(current: int) -> InlineKeyboardMarkup:
-    rows = [
-        [_btn(_mark(v == current, str(v)), f"{CB_TOKENS_SET}{v}")]
-        for v in MAX_TOKENS_CHOICES
+def tokens_keyboard(current: int, limit: int) -> InlineKeyboardMarkup:
+    valid = [v for v in MAX_TOKENS_CHOICES if v <= limit] or [MAX_TOKENS_CHOICES[0]]
+    rows: list[list[InlineKeyboardButton]] = [
+        [_btn(_mark(v == current, str(v)), f"{CB_TOKENS_SET}{v}")] for v in valid
     ]
     rows.append([_btn("⬅️ Назад", CB_MENU)])
     return InlineKeyboardMarkup(inline_keyboard=rows)
@@ -152,7 +199,7 @@ def compression_text(settings: UserSettings, summary_ready: bool) -> str:
 
 def compression_keyboard(settings: UserSettings) -> InlineKeyboardMarkup:
     toggle = "⏸ Выключить" if settings.compression_on else "▶️ Включить"
-    rows = [[_btn(toggle, CB_COMPRESS_TOGGLE)]]
+    rows: list[list[InlineKeyboardButton]] = [[_btn(toggle, CB_COMPRESS_TOGGLE)]]
     rows.append(
         [
             _btn(_mark(v == settings.keep_recent, f"keep {v}"), f"{CB_KEEP_SET}{v}")

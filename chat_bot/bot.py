@@ -17,7 +17,7 @@ from chat_bot.compression import build_context, compress
 from chat_bot.config import Settings
 from chat_bot.formatting import to_telegram_html
 from chat_bot.llm import Completion, LLMClient
-from chat_bot.models import MODELS, REASONING_OFF, ModelInfo, get_model
+from chat_bot.models import MODEL_IDS, get_model
 from chat_bot.pricing import estimate_cost
 from chat_bot.settings import (
     KEEP_RECENT_CHOICES,
@@ -92,7 +92,7 @@ class BotApp:
             session = self.store.get(uid)
             await message.answer(
                 self._main_text(session),
-                reply_markup=kb.main_menu_keyboard(),
+                reply_markup=kb.main_menu_keyboard(get_model(session.settings.model)),
                 parse_mode="HTML",
             )
 
@@ -206,7 +206,10 @@ class BotApp:
 
         if data == kb.CB_MENU:
             session.pending_input = None
-            await show(self._main_text(session), kb.main_menu_keyboard())
+            await show(
+                self._main_text(session),
+                kb.main_menu_keyboard(get_model(session.settings.model)),
+            )
         elif data == kb.CB_CLOSE:
             await msg.delete()
             await callback.answer()
@@ -215,22 +218,25 @@ class BotApp:
             await show(kb.models_text(current), kb.models_keyboard(s.model))
         elif data.startswith(kb.CB_MODEL_CARD):
             idx = int(data[len(kb.CB_MODEL_CARD) :])
-            model = MODELS[idx]
+            model = get_model(MODEL_IDS[idx])
+            assert model is not None
             await show(
                 kb.model_card_text(model, model.id == s.model),
                 kb.model_card_keyboard(idx, model.id == s.model),
             )
         elif data.startswith(kb.CB_MODEL):
             idx = int(data[len(kb.CB_MODEL) :])
-            s.model = MODELS[idx].id
-            s.reasoning_effort = _clamp_reasoning(s.reasoning_effort, MODELS[idx])
+            m = get_model(MODEL_IDS[idx])
+            assert m is not None
+            s.model = m.id
+            s.clamp_to_model(m)
             await show(
-                kb.model_card_text(MODELS[idx], True),
+                kb.model_card_text(m, True),
                 kb.model_card_keyboard(idx, True),
             )
         elif data == kb.CB_REASONING:
             info = get_model(s.model)
-            levels = info.capabilities.reasoning_levels if info else (REASONING_OFF,)
+            levels = info.capabilities.reasoning_levels if info else ()
             await show(
                 kb.reasoning_text(s.reasoning_effort, levels),
                 kb.reasoning_keyboard(s.reasoning_effort, levels),
@@ -238,7 +244,7 @@ class BotApp:
         elif data.startswith(kb.CB_REASONING_SET):
             level = data[len(kb.CB_REASONING_SET) :]
             info = get_model(s.model)
-            levels = info.capabilities.reasoning_levels if info else (REASONING_OFF,)
+            levels = info.capabilities.reasoning_levels if info else ()
             if level not in levels:
                 await callback.answer("Уровень недоступен.", show_alert=True)
                 return
@@ -248,14 +254,24 @@ class BotApp:
                 kb.reasoning_keyboard(level, levels),
             )
         elif data == kb.CB_TOKENS:
-            await show(kb.tokens_text(s.max_tokens), kb.tokens_keyboard(s.max_tokens))
+            m = get_model(s.model)
+            assert m is not None
+            await show(
+                kb.tokens_text(s.max_tokens, m.capabilities.max_output_tokens),
+                kb.tokens_keyboard(s.max_tokens, m.capabilities.max_output_tokens),
+            )
         elif data.startswith(kb.CB_TOKENS_SET):
             value = int(data[len(kb.CB_TOKENS_SET) :])
             if value not in MAX_TOKENS_CHOICES:
                 await callback.answer("Недопустимое значение.", show_alert=True)
                 return
             s.max_tokens = value
-            await show(kb.tokens_text(value), kb.tokens_keyboard(value))
+            m = get_model(s.model)
+            assert m is not None
+            await show(
+                kb.tokens_text(value, m.capabilities.max_output_tokens),
+                kb.tokens_keyboard(value, m.capabilities.max_output_tokens),
+            )
         elif data == kb.CB_COMPRESS:
             await show(
                 kb.compression_text(s, bool(session.compression.summary)),
@@ -292,7 +308,10 @@ class BotApp:
             async with session.lock:
                 session.reset_history()
             await callback.answer("История очищена.")
-            await show(self._main_text(session), kb.main_menu_keyboard())
+            await show(
+                self._main_text(session),
+                kb.main_menu_keyboard(get_model(session.settings.model)),
+            )
         elif data == kb.CB_RESET:
             await show(
                 "Сбросить все настройки к значениям по умолчанию?",
@@ -302,7 +321,10 @@ class BotApp:
             async with session.lock:
                 session.reset_settings()
                 session.reset_history()
-            await show(self._main_text(session), kb.main_menu_keyboard())
+            await show(
+                self._main_text(session),
+                kb.main_menu_keyboard(get_model(session.settings.model)),
+            )
         else:
             await callback.answer()
 
@@ -316,7 +338,7 @@ class BotApp:
         session.settings.system = text.strip()
         await message.answer(
             "System prompt сохранён.",
-            reply_markup=kb.main_menu_keyboard(),
+            reply_markup=kb.main_menu_keyboard(get_model(session.settings.model)),
         )
 
     def _main_text(self, session: Session) -> str:
@@ -325,13 +347,6 @@ class BotApp:
             get_model(session.settings.model),
             len(session.history),
         )
-
-
-def _clamp_reasoning(level: str, model: ModelInfo) -> str:
-    """Если новая модель не поддерживает текущий reasoning — сбросить в none."""
-    if level in model.capabilities.reasoning_levels:
-        return level
-    return REASONING_OFF
 
 
 def _cost_footer(model: str, completion: Completion) -> str:
