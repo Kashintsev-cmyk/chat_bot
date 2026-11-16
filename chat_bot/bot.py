@@ -317,6 +317,8 @@ class BotApp:
                 self._main_text(session),
                 kb.main_menu_keyboard(get_model(session.settings.model)),
             )
+        elif data == kb.CB_NOOP:
+            await callback.answer()
         elif data == kb.CB_RESET:
             await show(
                 "Сбросить все настройки к значениям по умолчанию?",
