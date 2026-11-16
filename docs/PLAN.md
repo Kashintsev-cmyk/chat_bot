@@ -22,6 +22,19 @@
 - [x] старые тесты compress() → long_context_threshold=0 (bypass триггера)
 - [x] коммит feat(compression)  (369fcd5)
 
+
+### Меню (M0–M4a, закрыто)
+- [x] M0: handler для CB_NOOP (tier-заголовки)  (a8cd6ba)
+- [x] M1: tier-подменю моделей  (da03547)
+- [x] M2a: verbosity — caps + settings + llm  (aad6b65)
+- [x] M2b: UI verbosity  (ac67246)
+- [x] M4a: /new /model /reasoning /verbosity /help + set_my_commands  (b46aa8f)
+
+### Меню (открыто)
+- [ ] M3: web_toggle заглушка + бейджи в settings_text
+- [ ] M4b: inline «💰 Стоимость» + «🗜 Сжать сейчас» + Session.last_completion
+- [ ] M5: cost в settings_text (зависит от M4b)
+
 ## Открыто
 
 ### P1.1b — PTL-retry на main LLM call (закрыт)
