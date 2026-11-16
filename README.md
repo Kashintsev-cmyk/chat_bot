@@ -64,9 +64,24 @@ Telegram-бот с моделями Claude 5.5 через RouterAI: Haiku 5.5, S
 
 Логи: `journalctl -u chat-bot -f`.
 
-## Тесты и проверки
+## Перезапуск (systemd-бот)
+
+    sudo systemctl restart chat-bot.service
+
+Короткий вариант через botctl:
+
+    sudo botctl restart chat-bot
+    sudo botctl status chat-bot
+    sudo botctl logs-follow chat-bot
+
+Если systemctl отвечает Unit … could not be found — имя юнита
+расходится с ожидаемым, проверьте systemctl list-units | grep chat.
+
+## Проверки
 
     ruff check .
+    ruff format --check .
+    mypy .
     pytest -q
 
 ## Структура
