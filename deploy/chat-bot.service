@@ -1,3 +1,10 @@
+# deploy/chat-bot.service — эталон systemd-unit'а для chat_bot.
+# Источник правды: /etc/systemd/system/chat-bot.service на kashintsev-vps-1.
+# Установка на новой машине:
+#   sudo cp deploy/chat-bot.service /etc/systemd/system/chat-bot.service
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now chat-bot
+#
 [Unit]
 Description=chat_bot Telegram bot (Claude Haiku / Sonnet / Opus via RouterAI)
 After=network-online.target

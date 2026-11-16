@@ -64,7 +64,9 @@ Bootstrap нового проекта: `agent-coder scaffold --project <name>`.
 - Секреты: `BOT_TOKEN`, `ROUTERAI_API_KEY` — из `.env`; в коде и `pyproject.toml`
   их нет. Сервис читает `.env` через `EnvironmentFile=` в unit.
 - Unit systemd: `chat-bot.service` (`/etc/systemd/system/chat-bot.service`),
-  `SyslogIdentifier=chat-bot`.
+  `SyslogIdentifier=chat-bot`. Эталон для восстановления —
+  `deploy/chat-bot.service` (копия реального unit'а + header с шагами
+  установки на новой машине).
 - Перезапуск: `pkill -9 -f "python -m chat_bot"` → systemd
   (`Restart=on-failure`, `RestartSec=5`) поднимет с новым кодом.
   `systemctl is-active chat-bot` — read-only проверка, работает без sudo.
