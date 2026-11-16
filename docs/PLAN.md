@@ -20,13 +20,15 @@
 - [x] compress(long_context_threshold=...) kwarg
 - [x] bot.py: _long_context_threshold(session)
 - [x] старые тесты compress() → long_context_threshold=0 (bypass триггера)
-- [ ] коммит feat(compression)
+- [x] коммит feat(compression)  (369fcd5)
 
 ## Открыто
 
-### P1.1b — PTL-retry на main LLM call
-ContextLengthError из _chat() сейчас падает как LLMError. Фикс: поймать,
-дропнуть 20% старых, повторить (agent/loop.py:308-322).
+### P1.1b — PTL-retry на main LLM call (закрыт)
+- [x] llm_retry.complete_with_ptl_retry: drop 20% + повтор до PTL_MAX_RETRIES
+- [x] bot.py: _chat() через хелпер; отдельная ветка except ContextLengthError
+- [x] compression.py: PTL_MAX_RETRIES / drop_oldest_rounds публичные
+- [x] tests/test_llm_retry.py: 5 кейсов
 
 ### P1.2 — refresh_models() с TTL
 ALLOWED_MODELS в .env + pull /v1/models TTL 1ч + non-blocking + fallback
