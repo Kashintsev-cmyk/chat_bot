@@ -45,6 +45,15 @@ ALLOWED_MODELS в .env + pull /v1/models TTL 1ч + non-blocking + fallback
 DeepSeek Pro не видит картинки. Отказ + кнопка switch на vision-модель
 того же tier.
 
+
+### Инфраструктура — todo для root
+
+- [ ] Добавить `chat-bot` в `SERVICES` в `/usr/local/bin/botctl`:
+      `sudo sed -i 's|^SERVICES="\(.*\)"$|SERVICES="\1 chat-bot"|' /usr/local/bin/botctl`
+      Причина: `botuser` имеет `NOPASSWD: botctl *` и docker read-only, но не
+      `sudo cp/sed/systemctl`. `chat-bot.service` живёт в systemd, но не в
+      `botctl`. До этого — только `pkill -9 -f "python -m chat_bot"` (Restart=on-failure).
+
 ## Отложено
 
 ### P2 — web_search UI + tool-loop

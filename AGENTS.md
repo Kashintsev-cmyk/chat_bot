@@ -39,7 +39,7 @@ Bootstrap нового проекта: `agent-coder scaffold --project <name>`.
 - CI: ruff check . && ruff format --check . && mypy && pytest -q
   (без знания имени пакета — mypy берёт files из pyproject.toml)
 - Перезапуск бота: `sudo systemctl restart <проект>-bot.service`
-  или `sudo botctl restart <проект>-bot` (см. README проекта)
+  или `sudo botctl restart <проект>-bot` (если сервис в `SERVICES` botctl)
 - coverage source — имя пакета, не "app"
 
 ## Проверка
@@ -57,13 +57,21 @@ Bootstrap нового проекта: `agent-coder scaffold --project <name>`.
 ## Специфика домена (chat_bot)
 
 - Telegram-бот на aiogram 3, LLM через OpenAI-совместимый RouterAI
-  (`AsyncOpenAI` + `base_url`), три модели: Claude Haiku 5.5 / Sonnet 5.5 / Opus 5.5.
+  (`AsyncOpenAI` + `base_url`), 8 моделей в capability-реестре (`chat_bot/models.py`): Claude Haiku/Sonnet/Opus 5.5,
+  GPT-6 Luna Pro, GPT-6.1 Terra/Sol Pro, DeepSeek V4.1 Flash / V4 Pro.
+  Capabilities (reasoning/vision/tools/web/sampling) — из probe'а
+  RouterAI 2026-11-16, см. `docs/PLAN.md` §Известные ограничения.
 - Секреты: `BOT_TOKEN`, `ROUTERAI_API_KEY` — из `.env`; в коде и `pyproject.toml`
   их нет. Сервис читает `.env` через `EnvironmentFile=` в unit.
-- Unit systemd: `chat_bot-bot.service` (`deploy/chat_bot-bot.service`),
+- Unit systemd: `chat-bot.service` (`/etc/systemd/system/chat-bot.service`),
   `SyslogIdentifier=chat-bot`.
-- Перезапуск: `sudo systemctl restart chat_bot-bot.service` или
-  `sudo botctl restart chat_bot-bot`.
+- Перезапуск: `pkill -9 -f "python -m chat_bot"` → systemd
+  (`Restart=on-failure`, `RestartSec=5`) поднимет с новым кодом.
+  `systemctl is-active chat-bot` — read-only проверка, работает без sudo.
+  ⚠️ `chat-bot` **не в `SERVICES`** в `/usr/local/bin/botctl` (root-owned, у
+  `botuser` нет `sudo` на запись — только `NOPASSWD: botctl *`). Добавление
+  — задача для root: `sudo sed -i 's|^SERVICES="\(.*\)"$|SERVICES="\1 chat-bot"|' /usr/local/bin/botctl`.
+  До этого — только `pkill` для рестарта или `sudo systemctl` от root.
 - Параметры моделей/сжатия — per-user (`chat_bot/settings.py`); дефолты — env
   `DEFAULT_MODEL` / `SUMMARY_MODEL` / `MAX_TOKENS` / `COMPRESSION_ON` /
   `KEEP_RECENT` / `MAX_HISTORY`.
