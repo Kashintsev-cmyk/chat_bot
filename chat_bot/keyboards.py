@@ -28,6 +28,7 @@ CB_NOOP = "st:noop"
 CB_MODELS = "st:models"
 CB_MODEL = "st:model:"  # + индекс модели
 CB_MODEL_CARD = "st:card:"  # + индекс модели
+CB_TIER = "st:tier:"  # + tier (fast|balanced|premium)
 CB_REASONING = "st:reason"
 CB_REASONING_SET = "st:reason:"  # + уровень
 CB_TOKENS = "st:tokens"
@@ -115,17 +116,23 @@ def models_text(current: ModelInfo | None) -> str:
 
 
 def models_keyboard(current_id: str) -> InlineKeyboardMarkup:
-    rows: list[list[InlineKeyboardButton]] = []
-    for tier in TIERS:
-        rows.append([_btn(TIER_TITLES[tier], CB_NOOP)])
-        for idx, mid in enumerate(MODEL_IDS):
-            m = MODELS[mid]
-            if m.tier != tier:
-                continue
-            rows.append(
-                [_btn(_mark(mid == current_id, m.title), f"{CB_MODEL_CARD}{idx}")]
-            )
+    """Три кнопки-группы. Внутри — tier_models_keyboard(tier, ...)."""
+    rows: list[list[InlineKeyboardButton]] = [
+        [_btn(TIER_TITLES[tier], f"{CB_TIER}{tier}")] for tier in TIERS
+    ]
     rows.append([_btn("⬅️ Назад", CB_MENU)])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def tier_models_keyboard(tier: str, current_id: str) -> InlineKeyboardMarkup:
+    """Модели одной группы + возврат к списку групп."""
+    rows: list[list[InlineKeyboardButton]] = []
+    for idx, mid in enumerate(MODEL_IDS):
+        m = MODELS[mid]
+        if m.tier != tier:
+            continue
+        rows.append([_btn(_mark(mid == current_id, m.title), f"{CB_MODEL_CARD}{idx}")])
+    rows.append([_btn("⬅️ К группам", CB_MODELS)])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -141,11 +148,11 @@ def model_card_text(model: ModelInfo, is_current: bool) -> str:
     )
 
 
-def model_card_keyboard(idx: int, is_current: bool) -> InlineKeyboardMarkup:
+def model_card_keyboard(idx: int, is_current: bool, tier: str) -> InlineKeyboardMarkup:
     rows: list[list[InlineKeyboardButton]] = []
     if not is_current:
         rows.append([_btn("✅ Выбрать эту модель", f"{CB_MODEL}{idx}")])
-    rows.append([_btn("⬅️ К списку", CB_MODELS)])
+    rows.append([_btn(f"⬅️ К {TIER_TITLES.get(tier, 'группам')}", f"{CB_TIER}{tier}")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 

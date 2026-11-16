@@ -18,7 +18,7 @@ from chat_bot.config import Settings
 from chat_bot.formatting import to_telegram_html
 from chat_bot.llm import Completion, ContextLengthError, LLMClient
 from chat_bot.llm_retry import complete_with_ptl_retry
-from chat_bot.models import MODEL_IDS, get_model
+from chat_bot.models import MODEL_IDS, TIER_TITLES, TIERS, get_model
 from chat_bot.pricing import estimate_cost
 from chat_bot.settings import (
     KEEP_RECENT_CHOICES,
@@ -221,13 +221,25 @@ class BotApp:
         elif data == kb.CB_MODELS:
             current = get_model(s.model)
             await show(kb.models_text(current), kb.models_keyboard(s.model))
+        elif data.startswith(kb.CB_TIER):
+            tier = data[len(kb.CB_TIER) :]
+            if tier not in TIERS:
+                await callback.answer("Неизвестная группа", show_alert=True)
+                return
+            current = get_model(s.model)
+            title = current.title if current else "не выбрана"
+            await show(
+                f"🤖 <b>Выбор модели</b>\n\nТекущая: <b>{title}</b>\n"
+                f"Группа: {TIER_TITLES[tier]}",
+                kb.tier_models_keyboard(tier, s.model),
+            )
         elif data.startswith(kb.CB_MODEL_CARD):
             idx = int(data[len(kb.CB_MODEL_CARD) :])
             model = get_model(MODEL_IDS[idx])
             assert model is not None
             await show(
                 kb.model_card_text(model, model.id == s.model),
-                kb.model_card_keyboard(idx, model.id == s.model),
+                kb.model_card_keyboard(idx, model.id == s.model, model.tier),
             )
         elif data.startswith(kb.CB_MODEL):
             idx = int(data[len(kb.CB_MODEL) :])
@@ -237,7 +249,7 @@ class BotApp:
             s.clamp_to_model(m)
             await show(
                 kb.model_card_text(m, True),
-                kb.model_card_keyboard(idx, True),
+                kb.model_card_keyboard(idx, True, m.tier),
             )
         elif data == kb.CB_REASONING:
             info = get_model(s.model)

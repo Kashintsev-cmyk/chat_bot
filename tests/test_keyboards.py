@@ -1,5 +1,4 @@
 from chat_bot.keyboards import (
-    CB_NOOP,
     main_menu_keyboard,
     model_card_text,
     models_keyboard,
@@ -41,13 +40,6 @@ def test_models_keyboard_has_tier_headers():
     rows = _flat_rows(models_keyboard("anthropic/claude-haiku-5.5"))
     headers = [t for row in rows for t in row if t.startswith(("🚀", "⚖️", "💎"))]
     assert len(headers) == 3
-
-
-def test_models_keyboard_headers_are_noop():
-    kb = models_keyboard("anthropic/claude-haiku-5.5")
-    for row in kb.inline_keyboard:
-        if row[0].text.startswith(("🚀", "⚖️", "💎")):
-            assert row[0].callback_data == CB_NOOP
 
 
 def test_model_card_shows_badges():
