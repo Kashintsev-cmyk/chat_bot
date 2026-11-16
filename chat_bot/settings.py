@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from chat_bot.models import REASONING_OFF
+from chat_bot.models import ModelInfo
 
 MAX_TOKENS_CHOICES: tuple[int, ...] = (1024, 2048, 4096, 8192, 16384)
 KEEP_RECENT_CHOICES: tuple[int, ...] = (4, 6, 8)
@@ -15,7 +15,7 @@ SYSTEM_PROMPT_MAX_LEN = 4000
 class UserSettings:
     model: str
     system: str = ""
-    reasoning_effort: str = REASONING_OFF
+    reasoning_effort: str = "low"
     max_tokens: int = 4096
     compression_on: bool = True
     keep_recent: int = 6
@@ -27,3 +27,27 @@ class UserSettings:
         self.max_tokens = defaults.max_tokens
         self.compression_on = defaults.compression_on
         self.keep_recent = defaults.keep_recent
+
+    def clamp_to_model(self, model: ModelInfo) -> None:
+        """Привести настройки в соответствие с возможностями модели.
+
+        Вызывать в handler'е ПОСЛЕ смены `self.model`:
+            settings.model = new_id
+            settings.clamp_to_model(get_model(new_id))  # type: ignore[arg-type]
+
+        Инвариант после вызова:
+        - reasoning_effort валиден для caps.reasoning_levels (или "" если
+          модель не поддерживает reasoning);
+        - max_tokens ∈ MAX_TOKENS_CHOICES и <= caps.max_output_tokens.
+        """
+        caps = model.capabilities
+        if not caps.reasoning:
+            self.reasoning_effort = ""
+        elif self.reasoning_effort not in caps.reasoning_levels:
+            self.reasoning_effort = caps.reasoning_levels[0]
+
+        valid = [v for v in MAX_TOKENS_CHOICES if v <= caps.max_output_tokens]
+        if not valid:
+            valid = [MAX_TOKENS_CHOICES[0]]
+        if self.max_tokens not in valid:
+            self.max_tokens = valid[-1]
