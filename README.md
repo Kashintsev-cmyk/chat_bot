@@ -55,24 +55,24 @@ Telegram-бот с моделями Claude 5.5 через RouterAI: Haiku 5.5, S
 
 ## systemd
 
-Шаблон: `deploy/chat-bot.service` (работает от `botuser`, читает `.env`,
+Шаблон: `deploy/chat_bot-bot.service` (работает от `botuser`, читает `.env`,
 логи в journal). Установка в систему требует root:
 
-    sudo cp deploy/chat-bot.service /etc/systemd/system/
+    sudo cp deploy/chat_bot-bot.service /etc/systemd/system/
     sudo systemctl daemon-reload
-    sudo systemctl enable --now chat-bot
+    sudo systemctl enable --now chat_bot-bot
 
-Логи: `journalctl -u chat-bot -f`.
+Логи: `journalctl -u chat_bot-bot -f`.
 
 ## Перезапуск (systemd-бот)
 
-    sudo systemctl restart chat-bot.service
+    sudo systemctl restart chat_bot-bot.service
 
 Короткий вариант через botctl:
 
-    sudo botctl restart chat-bot
-    sudo botctl status chat-bot
-    sudo botctl logs-follow chat-bot
+    sudo botctl restart chat_bot-bot
+    sudo botctl status chat_bot-bot
+    sudo botctl logs-follow chat_bot-bot
 
 Если systemctl отвечает Unit … could not be found — имя юнита
 расходится с ожидаемым, проверьте systemctl list-units | grep chat.
@@ -81,7 +81,7 @@ Telegram-бот с моделями Claude 5.5 через RouterAI: Haiku 5.5, S
 
     ruff check .
     ruff format --check .
-    mypy .
+    mypy
     pytest -q
 
 ## Структура
