@@ -29,6 +29,18 @@ UNIVERSAL_REASONING_LEVELS: tuple[str, ...] = (
     "max",
 )
 
+# probe 2026-11-16: все 8 принимают все 5 уровней verbosity.
+# Ограничение: probe не различает «принято и применено» от «принято и
+# проигнорировано» (как reasoning_tokens у Claude). Кнопку показываем,
+# реальное влияние на длину ответа не верифицировано.
+UNIVERSAL_VERBOSITY_LEVELS: tuple[str, ...] = (
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max",
+)
+
 # Sampling-параметры, которые принимает DeepSeek (полный набор из probe).
 DEEPSEEK_SAMPLING: frozenset[str] = frozenset(
     {
@@ -53,6 +65,7 @@ class ModelCapabilities:
     web_search: bool = False
     structured_outputs: bool = True
     sampling_controls: frozenset[str] = frozenset()
+    verbosity_levels: tuple[str, ...] = ()
     context_window: int = 0
     long_context_threshold: int = 100_000  # выше — цена растёт (placeholder)
     max_output_tokens: int = 128_000  # placeholder, не верифицирован
@@ -60,6 +73,10 @@ class ModelCapabilities:
     @property
     def reasoning(self) -> bool:
         return bool(self.reasoning_levels)
+
+    @property
+    def verbosity(self) -> bool:
+        return bool(self.verbosity_levels)
 
 
 @dataclass(frozen=True)
@@ -80,6 +97,7 @@ def _caps(
     web_search: bool = True,
     structured_outputs: bool = True,
     sampling_controls: frozenset[str] = frozenset(),
+    verbosity: bool = True,
     context_window: int = 1_000_000,
     long_context_threshold: int = 100_000,
 ) -> ModelCapabilities:
@@ -91,6 +109,7 @@ def _caps(
         web_search=web_search,
         structured_outputs=structured_outputs,
         sampling_controls=sampling_controls,
+        verbosity_levels=UNIVERSAL_VERBOSITY_LEVELS if verbosity else (),
         context_window=context_window,
         long_context_threshold=long_context_threshold,
     )

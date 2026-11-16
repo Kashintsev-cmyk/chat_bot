@@ -74,6 +74,7 @@ def build_request_kwargs(
     messages: Sequence[dict[str, Any]],
     max_tokens: int,
     reasoning_effort: str = "",
+    verbosity: str = "",
     **extra: Any,
 ) -> dict[str, Any]:
     """Параметры chat.completions.create, отфильтрованные по capabilities.
@@ -92,6 +93,8 @@ def build_request_kwargs(
     }
     if caps.reasoning and reasoning_effort in caps.reasoning_levels:
         kwargs["reasoning_effort"] = reasoning_effort
+    if caps.verbosity and verbosity in caps.verbosity_levels:
+        kwargs["verbosity"] = verbosity
     for key in _SAMPLING_PARAMS:
         if key in extra and key in caps.sampling_controls:
             kwargs[key] = extra[key]
@@ -179,6 +182,7 @@ class LLMClient:
         messages: Sequence[dict[str, Any]],
         max_tokens: int,
         reasoning_effort: str = "",
+        verbosity: str = "",
         **extra: Any,
     ) -> Completion:
         """Отправить сообщения в модель и вернуть текст, usage и cost.
@@ -191,7 +195,7 @@ class LLMClient:
         if info is None:
             raise LLMError(f"Unknown model: {model}", retryable=False)
         kwargs = build_request_kwargs(
-            info, messages, max_tokens, reasoning_effort, **extra
+            info, messages, max_tokens, reasoning_effort, verbosity, **extra
         )
         typed = cast(list[ChatCompletionMessageParam], kwargs.pop("messages"))
 

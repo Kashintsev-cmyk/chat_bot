@@ -16,6 +16,7 @@ class UserSettings:
     model: str
     system: str = ""
     reasoning_effort: str = "low"
+    verbosity: str = "medium"
     max_tokens: int = 4096
     compression_on: bool = True
     keep_recent: int = 6
@@ -24,6 +25,7 @@ class UserSettings:
         self.model = defaults.model
         self.system = defaults.system
         self.reasoning_effort = defaults.reasoning_effort
+        self.verbosity = defaults.verbosity
         self.max_tokens = defaults.max_tokens
         self.compression_on = defaults.compression_on
         self.keep_recent = defaults.keep_recent
@@ -45,6 +47,11 @@ class UserSettings:
             self.reasoning_effort = ""
         elif self.reasoning_effort not in caps.reasoning_levels:
             self.reasoning_effort = caps.reasoning_levels[0]
+
+        if not caps.verbosity:
+            self.verbosity = ""
+        elif self.verbosity not in caps.verbosity_levels:
+            self.verbosity = "medium"
 
         valid = [v for v in MAX_TOKENS_CHOICES if v <= caps.max_output_tokens]
         if not valid:

@@ -34,6 +34,8 @@ class _MockLLM:
         messages: list[dict[str, str]],
         max_tokens: int,
         reasoning_effort: str,
+        verbosity: str = "",
+        **extra: object,
     ) -> Completion:
         self.calls.append(messages)
         if self._fail_other is not None:
