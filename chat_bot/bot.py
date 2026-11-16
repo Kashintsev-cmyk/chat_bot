@@ -270,6 +270,31 @@ class BotApp:
                 kb.reasoning_text(level, levels),
                 kb.reasoning_keyboard(level, levels),
             )
+        elif data == kb.CB_VERBOSITY:
+            info = get_model(s.model)
+            levels = info.capabilities.verbosity_levels if info else ()
+            if not levels:
+                await callback.answer(
+                    "Модель не поддерживает verbosity", show_alert=True
+                )
+                return
+            await show(
+                kb.verbosity_text(s.verbosity, levels),
+                kb.verbosity_keyboard(s.verbosity, levels),
+            )
+        elif data.startswith(kb.CB_VERBOSITY_SET):
+            level = data[len(kb.CB_VERBOSITY_SET) :]
+            info = get_model(s.model)
+            levels = info.capabilities.verbosity_levels if info else ()
+            if level not in levels:
+                await callback.answer("Недопустимый уровень", show_alert=True)
+                return
+            s.verbosity = level
+            await show(
+                kb.verbosity_text(level, levels),
+                kb.verbosity_keyboard(level, levels),
+            )
+            await callback.answer(f"→ {level}")
         elif data == kb.CB_TOKENS:
             m = get_model(s.model)
             assert m is not None

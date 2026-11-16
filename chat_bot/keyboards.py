@@ -21,6 +21,14 @@ REASONING_LABELS: dict[str, str] = {
     "max": "🟣 max — максимум",
 }
 
+VERBOSITY_LABELS: dict[str, str] = {
+    "low": "🟢 low — коротко",
+    "medium": "🟡 medium — баланс",
+    "high": "🟠 high — подробно",
+    "xhigh": "🔴 xhigh — очень подробно",
+    "max": "🟣 max — максимум",
+}
+
 # Короткие имена callback'ов: префиксы + индекс, чтобы уложиться в 64 байта.
 CB_MENU = "st:menu"
 CB_CLOSE = "st:close"
@@ -31,6 +39,8 @@ CB_MODEL_CARD = "st:card:"  # + индекс модели
 CB_TIER = "st:tier:"  # + tier (fast|balanced|premium)
 CB_REASONING = "st:reason"
 CB_REASONING_SET = "st:reason:"  # + уровень
+CB_VERBOSITY = "st:verbosity"
+CB_VERBOSITY_SET = "st:verbosity:"  # + уровень
 CB_TOKENS = "st:tokens"
 CB_TOKENS_SET = "st:tokens:"  # + число
 CB_COMPRESS = "st:compress"
@@ -83,6 +93,8 @@ def settings_text(settings: UserSettings, model: ModelInfo | None, history: int)
     ]
     if model is not None and model.capabilities.reasoning:
         lines.append(f"💭 Reasoning: <b>{settings.reasoning_effort or '—'}</b>")
+    if model is not None and model.capabilities.verbosity:
+        lines.append(f"📏 Verbosity: <b>{settings.verbosity or '—'}</b>")
     lines.append(f"📏 Max tokens: <b>{settings.max_tokens}</b>")
     lines.append(f"🧾 История: <b>{history}</b> сообщ.")
     lines.append(f"🗜 Сжатие: <b>{compress}</b> (последние {settings.keep_recent})")
@@ -93,12 +105,11 @@ def settings_text(settings: UserSettings, model: ModelInfo | None, history: int)
 def main_menu_keyboard(model: ModelInfo | None) -> InlineKeyboardMarkup:
     rows: list[list[InlineKeyboardButton]] = [[_btn("🤖 Модель", CB_MODELS)]]
     if model is not None and model.capabilities.reasoning:
-        rows.append(
-            [
-                _btn("💭 Reasoning", CB_REASONING),
-                _btn("📏 Max tokens", CB_TOKENS),
-            ]
-        )
+        row = [_btn("💭 Reasoning", CB_REASONING)]
+        if model.capabilities.verbosity:
+            row.append(_btn("📏 Verbosity", CB_VERBOSITY))
+        rows.append(row)
+        rows.append([_btn("📏 Max tokens", CB_TOKENS)])
     else:
         rows.append([_btn("📏 Max tokens", CB_TOKENS)])
     rows += [
@@ -170,6 +181,25 @@ def reasoning_keyboard(current: str, levels: tuple[str, ...]) -> InlineKeyboardM
         label = REASONING_LABELS.get(level, level)
         rows.append(
             [_btn(_mark(level == current, label), f"{CB_REASONING_SET}{level}")]
+        )
+    rows.append([_btn("⬅️ Назад", CB_MENU)])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def verbosity_text(current: str, levels: tuple[str, ...]) -> str:
+    return (
+        "📏 <b>Verbosity (длина ответа)</b>\n\n"
+        f"Текущий: <b>{current or '—'}</b>\n"
+        f"Доступно: {', '.join(levels) if levels else '—'}"
+    )
+
+
+def verbosity_keyboard(current: str, levels: tuple[str, ...]) -> InlineKeyboardMarkup:
+    rows: list[list[InlineKeyboardButton]] = []
+    for level in levels:
+        label = VERBOSITY_LABELS.get(level, level)
+        rows.append(
+            [_btn(_mark(level == current, label), f"{CB_VERBOSITY_SET}{level}")]
         )
     rows.append([_btn("⬅️ Назад", CB_MENU)])
     return InlineKeyboardMarkup(inline_keyboard=rows)

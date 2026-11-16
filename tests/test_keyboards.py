@@ -75,3 +75,70 @@ def test_settings_text_hides_reasoning_when_unsupported():
     s = UserSettings(model=m.id, reasoning_effort="", max_tokens=2048)
     text = settings_text(s, m_no, history=3)
     assert "Reasoning" not in text
+
+
+# ---------- M2b: verbosity UI ----------
+
+
+def test_main_menu_has_verbosity_for_claude():
+    m = get_model("anthropic/claude-haiku-5.5")
+    assert m is not None
+    rows = _flat_rows(main_menu_keyboard(m))
+    assert any("Verbosity" in t for row in rows for t in row)
+
+
+def test_main_menu_no_verbosity_when_unsupported():
+    m = get_model("anthropic/claude-haiku-5.5")
+    assert m is not None
+    m_no = type(m)(
+        id=m.id,
+        title=m.title,
+        description=m.description,
+        tier=m.tier,
+        capabilities=type(m.capabilities)(verbosity_levels=()),
+    )
+    rows = _flat_rows(main_menu_keyboard(m_no))
+    assert not any("Verbosity" in t for row in rows for t in row)
+
+
+def test_verbosity_keyboard_has_all_levels():
+    from chat_bot.keyboards import verbosity_keyboard
+
+    levels = ("low", "medium", "high", "xhigh", "max")
+    kb = verbosity_keyboard("medium", levels)
+    # 5 уровней + ⬅️ Назад = 6 строк
+    assert len(kb.inline_keyboard) == 6
+
+
+def test_verbosity_keyboard_marks_current():
+    from chat_bot.keyboards import verbosity_keyboard
+
+    levels = ("low", "medium", "high")
+    kb = verbosity_keyboard("medium", levels)
+    marked = [row[0].text for row in kb.inline_keyboard[:-1] if "✅" in row[0].text]
+    assert len(marked) == 1
+    assert "medium" in marked[0]
+
+
+def test_settings_text_shows_verbosity():
+    m = get_model("anthropic/claude-haiku-5.5")
+    assert m is not None
+    s = UserSettings(model=m.id, reasoning_effort="medium", verbosity="high")
+    text = settings_text(s, m, history=0)
+    assert "Verbosity" in text
+    assert "high" in text
+
+
+def test_settings_text_hides_verbosity_when_unsupported():
+    m = get_model("anthropic/claude-haiku-5.5")
+    assert m is not None
+    m_no = type(m)(
+        id=m.id,
+        title=m.title,
+        description=m.description,
+        tier=m.tier,
+        capabilities=type(m.capabilities)(verbosity_levels=()),
+    )
+    s = UserSettings(model=m.id, verbosity="")
+    text = settings_text(s, m_no, history=0)
+    assert "Verbosity" not in text
