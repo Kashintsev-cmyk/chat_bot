@@ -6,7 +6,7 @@ import asyncio
 import html
 import logging
 import re
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from aiogram import Bot, Dispatcher, F, Router
 from aiogram.exceptions import TelegramBadRequest
@@ -21,8 +21,17 @@ from aiogram.types import (
 from chat_bot import keyboards as kb
 from chat_bot.compression import compress
 from chat_bot.config import Settings
+from chat_bot.documents import (
+    DocumentError,
+    document_attachment_error,
+    document_file_part,
+    format_text_document,
+    pdf_file_part,
+    prepare_document,
+)
 from chat_bot.formatting import to_telegram_html
 from chat_bot.images import (
+    SUPPORTED_MIMES,
     attachment_error,
     pick_photo_size,
     sniff_mime,
@@ -256,7 +265,13 @@ class BotApp:
     # --- диалог --------------------------------------------------------------
 
     async def _on_media(self, message: Message) -> None:
-        """Фото или документ-картинка: собрать data-URL и отвечать как на текст."""
+        """Обработать картинку или документ из Telegram."""
+        if message.document and not message.photo:
+            mime = (message.document.mime_type or "").lower()
+            if mime not in SUPPORTED_MIMES:
+                await self._on_document(message)
+                return
+
         chat_id = self._session_key(message)
         if chat_id is None:
             await message.answer(DENIED_TEXT)
@@ -297,6 +312,109 @@ class BotApp:
             history_before=before,
         )
 
+    async def _on_document(self, message: Message) -> None:
+        """Обработать поддерживаемый RouterAI документ из Telegram."""
+        chat_id = self._session_key(message)
+        if chat_id is None:
+            await message.answer(DENIED_TEXT)
+            return
+        session = await self.store.ensure_loaded(chat_id)
+        document = message.document
+        if document is None:
+            await message.answer("Не вижу документа в этом сообщении.")
+            return
+
+        error = document_attachment_error(
+            document.file_name, getattr(document, "file_size", None)
+        )
+        if error is not None:
+            await message.answer(error)
+            return
+
+        model = get_model(session.settings.model)
+        suffix = PurePosixPath((document.file_name or "").lower()).suffix
+        if suffix in {".docx", ".xlsx", ".pptx"} and (
+            model is None or not model.capabilities.file_input
+        ):
+            await message.answer(
+                "Эта модель не принимает документы Office. Выберите модель с "
+                "поддержкой файлов (Claude Haiku/Sonnet/Opus 5.5 или GPT-6.x)."
+            )
+            return
+
+        footer = await message.answer("📄 Читаю документ…")
+        try:
+            buffer = await message.bot.download(document)  # type: ignore[union-attr]
+            if buffer is None:
+                raise DocumentError("Не удалось скачать документ из Telegram.")
+            prepared = prepare_document(document.file_name, buffer.read())
+        except DocumentError as exc:
+            await footer.edit_text(str(exc))
+            return
+        except Exception:
+            logger.exception("не удалось скачать документ из Telegram")
+            await footer.edit_text(
+                "Не удалось скачать документ из Telegram. Попробуйте ещё раз."
+            )
+            return
+
+        caption = (message.caption or "").strip()
+        file_parts: list[dict[str, object]] = []
+        file_id: str | None = None
+        if prepared.text is not None:
+            prompt = format_text_document(prepared.filename, prepared.text)
+            text = f"{caption}\n\n{prompt}" if caption else prompt
+        elif prepared.is_pdf:
+            text = (
+                caption
+                or f"Проанализируй приложенный PDF-документ «{prepared.filename}»."
+            )
+            file_parts.append(pdf_file_part(prepared))
+        else:
+            text = (
+                caption or f"Проанализируй приложенный документ «{prepared.filename}»."
+            )
+            try:
+                file_id = await self.llm.upload_file(
+                    prepared.filename, prepared.data, prepared.mime_type
+                )
+            except Exception:
+                logger.exception("не удалось загрузить документ в RouterAI")
+                await footer.edit_text(
+                    "Не удалось передать документ в RouterAI. Попробуйте позже."
+                )
+                return
+            file_parts.append(document_file_part(file_id))
+
+        before = len(session.history)
+        session.pending_input = None
+        await footer.delete()
+        try:
+            await self._chat(
+                message,
+                session,
+                text,
+                file_parts=file_parts,
+                history_before=before,
+            )
+        finally:
+            async with session.lock:
+                for history_message in session.history:
+                    if history_message.file_parts is file_parts:
+                        history_message.file_parts = []
+                        note = "[документ был приложен только к предыдущему запросу]"
+                        history_message.content = (
+                            f"{history_message.content}\n{note}".strip()
+                        )
+                        break
+            if file_id is not None:
+                try:
+                    await self.llm.delete_file(file_id)
+                except Exception:
+                    logger.warning(
+                        "не удалось удалить временный файл RouterAI", exc_info=True
+                    )
+
     async def _load_images(self, message: Message) -> list[str]:
         """Скачать вложение и превратить в data-URL. Пустой список — не вышло."""
         target = pick_photo_size(message.photo or []) or message.document
@@ -323,10 +441,17 @@ class BotApp:
         text: str,
         images: list[str] | None = None,
         history_before: int | None = None,
+        file_parts: list[dict[str, object]] | None = None,
     ) -> None:
         async with session.lock:
             s = session.settings
-            session.add("user", text, self.store.max_history, images=images)
+            session.add(
+                "user",
+                text,
+                self.store.max_history,
+                images=images,
+                file_parts=file_parts,
+            )
             try:
                 if s.compression_on:
                     await self._maybe_compress(session)
@@ -598,20 +723,28 @@ class BotApp:
 
 
 def _strip_unusable_images(history: list[ChatMessage], model_id: str) -> None:
-    """Убрать картинки из истории, если модель их не принимает.
-
-    Провайдер отвечает 400 на любое изображение в промпте, включая старые
-    сообщения. При смене модели на text-only история должна остаться
-    читаемой, поэтому картинки заменяются пометкой.
-    """
+    """Убрать неподдерживаемые изображения и временные file_id из истории."""
     model = get_model(model_id)
-    if model is not None and model.capabilities.vision:
-        return
     for msg in history:
-        if msg.has_images:
+        if (model is None or not model.capabilities.vision) and msg.has_images:
             note = f"[приложено изображений: {len(msg.images)}]"
             msg.content = f"{msg.content}\n{note}".strip() if msg.content else note
             msg.images = []
+        if (model is None or not model.capabilities.file_input) and msg.file_parts:
+            # Inline PDF поддерживается RouterAI и у моделей без file modality:
+            # прокси извлекает из него текст. file_id-части оставляем только
+            # для моделей, которым доступны файлы, загруженные через Files API.
+            unusable = [
+                part
+                for part in msg.file_parts
+                if isinstance(part.get("file"), dict) and "file_id" in part["file"]
+            ]
+            if unusable:
+                msg.file_parts = [
+                    part for part in msg.file_parts if part not in unusable
+                ]
+                note = "[ранее приложенный документ недоступен для этой модели]"
+                msg.content = f"{msg.content}\n{note}".strip() if msg.content else note
 
 
 def _rollback(session: Session, history_before: int | None) -> None:

@@ -91,12 +91,21 @@ class FakeLLM:
     def __init__(self, *, error: Exception | None = None) -> None:
         self.error = error
         self.calls: list[dict[str, Any]] = []
+        self.uploads: list[tuple[str, bytes, str]] = []
+        self.deleted_files: list[str] = []
 
     async def complete(self, **kwargs: Any) -> Completion:
         self.calls.append(kwargs)
         if self.error is not None:
             raise self.error
         return Completion(text="Красный", input_tokens=10, output_tokens=2, cost=0.5)
+
+    async def upload_file(self, filename: str, data: bytes, mime_type: str) -> str:
+        self.uploads.append((filename, data, mime_type))
+        return "rai_file_test"
+
+    async def delete_file(self, file_id: str) -> None:
+        self.deleted_files.append(file_id)
 
     async def close(self) -> None:
         return None
@@ -258,16 +267,127 @@ async def test_document_image_accepted() -> None:
 
 
 @pytest.mark.asyncio
-async def test_pdf_document_rejected() -> None:
+async def test_pdf_document_sent_inline() -> None:
     llm = FakeLLM()
     app, _ = _app(llm)
-    doc = SimpleNamespace(file_id="d1", mime_type="application/pdf", file_size=1000)
+    doc = SimpleNamespace(
+        file_id="d1",
+        file_name="report.pdf",
+        mime_type="application/pdf",
+        file_size=1000,
+    )
     msg = FakeMessage(document=doc, bot=FakeBot(b"%PDF-1.4"))
 
     await app._on_media(msg)  # type: ignore[arg-type]
 
+    assert llm.calls
+    assert llm.calls[0]["messages"][-1]["content"][-1]["type"] == "file"
+
+
+@pytest.mark.asyncio
+async def test_markdown_document_sent_as_text() -> None:
+    llm = FakeLLM()
+    app, store = _app(llm)
+    doc = SimpleNamespace(
+        file_id="d1", file_name="notes.md", mime_type="text/markdown", file_size=16
+    )
+    msg = FakeMessage(
+        document=doc, bot=FakeBot(b"# Hello" + bytes((10, 10)) + b"world")
+    )
+
+    await app._on_media(msg)  # type: ignore[arg-type]
+
+    assert llm.calls
+    prompt = llm.calls[0]["messages"][-1]["content"]
+    assert "Содержимое файла «notes.md» (UTF-8)" in prompt
+    assert "# Hello" in prompt
+    assert store.get(UID).history[0].file_parts == []
+
+
+@pytest.mark.asyncio
+async def test_pdf_document_sent_inline_to_model_without_file_modality() -> None:
+    llm = FakeLLM()
+    app, store = _app(llm, model="deepseek/deepseek-v4-pro-0813")
+    doc = SimpleNamespace(
+        file_id="d1", file_name="report.pdf", mime_type="application/pdf", file_size=20
+    )
+    msg = FakeMessage(
+        caption="Summarize", document=doc, bot=FakeBot(b"%PDF-1.7\\nbody")
+    )
+
+    await app._on_media(msg)  # type: ignore[arg-type]
+
+    assert llm.calls
+    payload = llm.calls[0]["messages"][-1]["content"]
+    assert payload[0] == {"type": "text", "text": "Summarize"}
+    assert payload[1]["type"] == "file"
+    assert payload[1]["file"]["filename"] == "report.pdf"
+    assert payload[1]["file"]["file_data"].startswith("data:application/pdf;base64,")
+    assert store.get(UID).history[0].file_parts == []
+
+
+@pytest.mark.asyncio
+async def test_office_document_uploaded_and_temporary_file_deleted() -> None:
+    import zipfile
+
+    archive_buffer = io.BytesIO()
+    with zipfile.ZipFile(archive_buffer, "w") as archive:
+        archive.writestr("[Content_Types].xml", "<Types/>")
+        archive.writestr("word/document.xml", "<document/>")
+
+    llm = FakeLLM()
+    app, store = _app(llm)
+    data = archive_buffer.getvalue()
+    doc = SimpleNamespace(
+        file_id="d1",
+        file_name="report.docx",
+        mime_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        file_size=len(data),
+    )
+    msg = FakeMessage(document=doc, bot=FakeBot(data))
+
+    await app._on_media(msg)  # type: ignore[arg-type]
+
+    assert llm.uploads == [("report.docx", data, "application/zip")]
+    payload = llm.calls[0]["messages"][-1]["content"]
+    assert payload[-1] == {"type": "file", "file": {"file_id": "rai_file_test"}}
+    assert llm.deleted_files == ["rai_file_test"]
+    assert store.get(UID).history[0].file_parts == []
+    assert "только к предыдущему запросу" in store.get(UID).history[0].content
+
+
+@pytest.mark.asyncio
+async def test_office_document_rejected_for_model_without_file_modality() -> None:
+    llm = FakeLLM()
+    app, _ = _app(llm, model="deepseek/deepseek-v4-pro-0813")
+    doc = SimpleNamespace(
+        file_id="d1",
+        file_name="report.docx",
+        mime_type="application/octet-stream",
+        file_size=100,
+    )
+    msg = FakeMessage(document=doc, bot=FakeBot())
+
+    await app._on_media(msg)  # type: ignore[arg-type]
+
     assert not llm.calls
-    assert any("только изображения" in t for t in msg.sent)
+    assert not llm.uploads
+    assert any("не принимает документы Office" in text for text in msg.sent)
+
+
+@pytest.mark.asyncio
+async def test_pdf_failure_still_clears_transient_file_parts() -> None:
+    llm = FakeLLM(error=LLMError("boom"))
+    app, store = _app(llm)
+    doc = SimpleNamespace(
+        file_id="d1", file_name="report.pdf", mime_type="application/pdf", file_size=20
+    )
+    msg = FakeMessage(document=doc, bot=FakeBot(b"%PDF-1.7\\nbody"))
+
+    await app._on_media(msg)  # type: ignore[arg-type]
+
+    assert store.get(UID).history == []
+    assert any("Не удалось получить ответ" in text for text in msg.sent)
 
 
 @pytest.mark.asyncio

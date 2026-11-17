@@ -294,5 +294,17 @@ class LLMClient:
             cost=cost,
         )
 
+    async def upload_file(self, filename: str, data: bytes, mime_type: str) -> str:
+        """Загрузить документ в RouterAI Files API и вернуть временный file id."""
+        result = await self._client.files.create(
+            file=(filename, data, mime_type),
+            purpose="user_data",
+        )
+        return result.id
+
+    async def delete_file(self, file_id: str) -> None:
+        """Удалить временный документ из RouterAI Files API."""
+        await self._client.files.delete(file_id)
+
     async def close(self) -> None:
         await self._client.close()

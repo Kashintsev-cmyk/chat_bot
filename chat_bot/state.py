@@ -7,7 +7,7 @@ import logging
 from dataclasses import dataclass, field
 
 from chat_bot.compression import CompressionState
-from chat_bot.messages import MAX_IMAGE_MESSAGES, Message, Role
+from chat_bot.messages import MAX_FILE_MESSAGES, MAX_IMAGE_MESSAGES, Message, Role
 from chat_bot.settings import UserSettings
 from chat_bot.storage import SessionStorage, dump, restore
 
@@ -30,10 +30,29 @@ class Session:
         content: str,
         max_history: int,
         images: list[str] | None = None,
+        file_parts: list[dict[str, object]] | None = None,
     ) -> None:
-        self.history.append(Message(role=role, content=content, images=images or []))
+        self.history.append(
+            Message(
+                role=role,
+                content=content,
+                images=images or [],
+                file_parts=file_parts or [],
+            )
+        )
         self.history = trim(self.history, max_history)
         self._forget_old_images()
+        self._forget_old_files()
+
+    def _forget_old_files(self) -> None:
+        """File IDs действуют как чувствительные временные ссылки, держим один ход."""
+        with_files = [m for m in self.history if m.file_parts]
+        for stale in with_files[:-MAX_FILE_MESSAGES]:
+            stale.file_parts = []
+            note = "[ранее приложенный документ недоступен]"
+            stale.content = (
+                f"{stale.content}\n{note}".strip() if stale.content else note
+            )
 
     def _forget_old_images(self) -> None:
         """Оставить картинки только у последних MAX_IMAGE_MESSAGES сообщений.

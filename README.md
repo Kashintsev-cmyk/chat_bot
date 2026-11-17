@@ -23,8 +23,13 @@ capability-реестр — `chat_bot/models.py`).
 - `/model`, `/reasoning`, `/verbosity`, `/help` — быстрый доступ без меню
 - Любой текст — запрос к выбранной модели с учётом истории
 - Фото и картинки-документы — модель с `vision` их смотрит (`chat_bot/images.py`);
-  на модели без `vision` — понятный отказ. Стикеры, голос, видео, аудио и
-  геолокация пока не обрабатываются (см. §Известные ограничения)
+  на модели без `vision` — понятный отказ.
+- Документы: PDF, DOCX, XLSX, PPTX и UTF-8 текстовые файлы (Markdown, TXT,
+  JSON/NDJSON/JSONL, CSV/TSV, XML, HTML/HTM, SVG, YAML/YML, PY, SQL, SH).
+  Текстовые вложения передаются в запросе как текст, PDF — inline-файлом, а Office
+  документы — через временную загрузку в RouterAI Files API. Вложения больше 10 МБ
+  не принимаются. Стикеры, голос, видео, аудио и геолокация пока не обрабатываются
+  (см. §Известные ограничения)
 - Сжатие истории: когда диалог становится длинным, старая часть суммаризуется
   моделью `SUMMARY_MODEL`; при повторных неудачах сжатие временно отключается
   (cooldown), чтобы не ломать диалог
@@ -119,6 +124,7 @@ capability-реестр — `chat_bot/models.py`).
       config.py       # Settings.from_env с валидацией
       formatting.py   # разбиение длинных ответов под лимит Telegram
       images.py       # загрузка и подготовка картинок под vision-модели
+      documents.py    # проверка документных вложений и RouterAI file parts
       keyboards.py    # меню /settings, tier-подменю
       llm.py          # build_request_kwargs, клиент поверх AsyncOpenAI (RouterAI)
       llm_retry.py    # complete_with_ptl_retry: drop 20% истории при PTL
@@ -138,6 +144,15 @@ capability-реестр — `chat_bot/models.py`).
   с `StateDirectory`/`ReadWritePaths`; иначе хранятся в памяти и теряются после
   перезапуска (в журнале — `persist отключён: …`). На текущей машине живой unit
   ещё не обновлён — см. `docs/PLAN.md` §Инфраструктура.
+- Документы принимаются только из whitelist в `chat_bot/documents.py`, максимум 10 МБ:
+  PDF, DOCX/XLSX/PPTX и UTF-8 текстовые форматы (MD/Markdown, TXT, JSON/NDJSON/JSONL,
+  CSV/TSV, XML, HTML/HTM, SVG, YAML/YML, PY, SQL, SH). Архивы ZIP, бинарные форматы
+  вне whitelist и документы с некорректной сигнатурой/кодировкой отклоняются.
+  Текстовые файлы обрабатываются локально как текст; PDF отправляется inline в
+  Chat Completions; Office-файлы загружаются во временное хранилище RouterAI и
+  удаляются после запроса. Office требует модель с `file_input`; PDF может быть
+  маршрутизирован RouterAI и для модели без этой capability. Форматы не означают
+  поддержку аудио: ни одна из используемых моделей не заявляет входную audio-modality.
 - Нет fallback между моделями при ошибках RouterAI (есть только сообщение об ошибке).
 - Стикеры, голос, видео, аудио и геолокация не обрабатываются: catch-all
   хендлера нет, бот на них молчит.
