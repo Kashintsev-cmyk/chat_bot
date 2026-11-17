@@ -1,0 +1,263 @@
+"""Сохранение сессий на диск: SQLite, деградация без диска, восстановление."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from chat_bot.compression import CompressionState
+from chat_bot.messages import Message
+from chat_bot.models import MODEL_IDS, get_model
+from chat_bot.settings import UserSettings
+from chat_bot.state import SessionStore
+from chat_bot.storage import SCHEMA_VERSION, SessionStorage, dump, restore
+
+
+def _settings(model: str = MODEL_IDS[1]) -> UserSettings:
+    return UserSettings(model=model)
+
+
+def _dump(
+    settings: UserSettings | None = None,
+    history: list[Message] | None = None,
+    summary: str = "",
+) -> str:
+    state = CompressionState(summary=summary)
+    return dump(settings or _settings(), history or [], state)
+
+
+# --- dump / restore -------------------------------------------------------
+
+
+def test_dump_keeps_settings_and_history() -> None:
+    settings = _settings(MODEL_IDS[2])
+    settings.system = "будь краток"
+    raw = _dump(settings, [Message(role="user", content="привет")])
+    restored = restore(raw, _settings(), 40)
+    assert restored is not None
+    assert restored.settings.model == MODEL_IDS[2]
+    assert restored.settings.system == "будь краток"
+    assert [(m.role, m.content) for m in restored.history] == [("user", "привет")]
+
+
+def test_dump_drops_base64_images() -> None:
+    history = [
+        Message(role="user", content="что тут?", images=["data:image/png;base64,AAA"])
+    ]
+    restored = restore(_dump(history=history), _settings(), 40)
+    assert restored is not None
+    assert restored.history[0].images == []
+    assert restored.history[0].content == "что тут?"
+
+
+def test_dump_keeps_image_only_message_as_text() -> None:
+    """Сообщение без текста, но с картинкой, не должно потеряться целиком."""
+    history = [Message(role="user", content="", images=["data:image/png;base64,AAA"])]
+    restored = restore(_dump(history=history), _settings(), 40)
+    assert restored is not None
+    assert len(restored.history) == 1
+
+
+def test_dump_skips_empty_messages() -> None:
+    history = [Message(role="user", content=""), Message(role="user", content="ок")]
+    restored = restore(_dump(history=history), _settings(), 40)
+    assert restored is not None
+    assert [m.content for m in restored.history] == ["ок"]
+
+
+def test_dump_roundtrips_compression_summary() -> None:
+    restored = restore(_dump(summary="краткое резюме"), _settings(), 40)
+    assert restored is not None
+    assert restored.summary == "краткое резюме"
+
+
+def test_restore_rejects_broken_json() -> None:
+    assert restore("{не json", _settings(), 40) is None
+
+
+def test_restore_rejects_foreign_schema_version() -> None:
+    raw = _dump().replace(f'"v": {SCHEMA_VERSION}', '"v": 999')
+    assert restore(raw, _settings(), 40) is None
+
+
+def test_restore_rejects_settings_of_wrong_type() -> None:
+    raw = _dump().replace('"settings": {', '"settings": ["oops", {')
+    raw = raw.replace('"keep_recent": 6}', '"keep_recent": 6}]')
+    assert restore(raw, _settings(), 40) is None
+
+
+def test_restore_falls_back_to_default_model_when_unknown() -> None:
+    raw = _dump().replace(f'"{MODEL_IDS[1]}"', '"gone-model"')
+    restored = restore(raw, _settings(MODEL_IDS[0]), 40)
+    assert restored is not None
+    assert restored.settings.model == MODEL_IDS[0]
+
+
+def test_restore_truncates_history_to_max_history() -> None:
+    history = [Message(role="user", content=str(i)) for i in range(10)]
+    restored = restore(_dump(history=history), _settings(), 3)
+    assert restored is not None
+    assert [m.content for m in restored.history] == ["7", "8", "9"]
+
+
+def test_restore_ignores_non_string_fields() -> None:
+    raw = _dump().replace('"system": ""', '"system": 42')
+    restored = restore(raw, _settings(), 40)
+    assert restored is not None
+    assert restored.settings.system == ""
+
+
+def test_restore_clamps_settings_to_model() -> None:
+    info = get_model(MODEL_IDS[1])
+    assert info is not None
+    raw = _dump().replace('"max_tokens": 4096', '"max_tokens": 999999')
+    restored = restore(raw, _settings(), 40)
+    assert restored is not None
+    assert restored.settings.max_tokens <= info.capabilities.max_output_tokens
+
+
+# --- SessionStorage -------------------------------------------------------
+
+
+def test_storage_disabled_without_path() -> None:
+    assert SessionStorage(None).enabled is False
+
+
+@pytest.mark.asyncio
+async def test_storage_roundtrip(tmp_path: Path) -> None:
+    storage = SessionStorage(tmp_path / "sessions.db")
+    assert storage.enabled is True
+    assert await storage.load(1) is None
+    await storage.save(1, "payload")
+    assert await storage.load(1) == "payload"
+    await storage.save(1, "payload2")
+    assert await storage.load(1) == "payload2"
+
+
+@pytest.mark.asyncio
+async def test_storage_survives_new_instance(tmp_path: Path) -> None:
+    path = tmp_path / "sessions.db"
+    await SessionStorage(path).save(7, "живёт на диске")
+    assert await SessionStorage(path).load(7) == "живёт на диске"
+
+
+@pytest.mark.asyncio
+async def test_storage_forget_removes_row(tmp_path: Path) -> None:
+    storage = SessionStorage(tmp_path / "sessions.db")
+    await storage.save(3, "payload")
+    await storage.forget(3)
+    assert await storage.load(3) is None
+
+
+@pytest.mark.asyncio
+async def test_storage_disables_itself_on_bad_path(tmp_path: Path) -> None:
+    """Каталог вместо файла — писать некуда, но бот продолжает работать."""
+    blocker = tmp_path / "not-a-dir"
+    blocker.write_text("x")
+    storage = SessionStorage(blocker / "sessions.db")
+    assert storage.enabled is True
+    await storage.save(1, "payload")
+    assert storage.enabled is False
+    assert await storage.load(1) is None
+
+
+@pytest.mark.asyncio
+async def test_storage_warns_once_on_disable(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    blocker = tmp_path / "not-a-dir"
+    blocker.write_text("x")
+    storage = SessionStorage(blocker / "sessions.db")
+    with caplog.at_level("WARNING"):
+        await storage.save(1, "a")
+        await storage.save(1, "b")
+    assert len([r for r in caplog.records if "persist отключён" in r.message]) == 1
+
+
+# --- SessionStore + диск --------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_ensure_loaded_restores_session_after_restart(tmp_path: Path) -> None:
+    path = tmp_path / "sessions.db"
+    store = SessionStore(_settings(), max_history=40, storage=SessionStorage(path))
+    session = await store.ensure_loaded(5)
+    session.settings.model = MODEL_IDS[2]
+    session.settings.system = "по-русски"
+    session.add("user", "вопрос", 40)
+    session.add("assistant", "ответ", 40)
+    session.compression.summary = "сводка"
+    await store.save(5, session)
+
+    # «Рестарт»: новый store и новое хранилище читают тот же файл.
+    fresh = SessionStore(_settings(), max_history=40, storage=SessionStorage(path))
+    restored = await fresh.ensure_loaded(5)
+    assert restored.settings.model == MODEL_IDS[2]
+    assert restored.settings.system == "по-русски"
+    assert [m.content for m in restored.history] == ["вопрос", "ответ"]
+    assert restored.compression.summary == "сводка"
+
+
+@pytest.mark.asyncio
+async def test_ensure_loaded_fresh_user_gets_defaults(tmp_path: Path) -> None:
+    store = SessionStore(
+        _settings(MODEL_IDS[0]),
+        max_history=40,
+        storage=SessionStorage(tmp_path / "s.db"),
+    )
+    session = await store.ensure_loaded(9)
+    assert session.settings.model == MODEL_IDS[0]
+    assert session.history == []
+    assert session.compression.summary == ""
+
+
+@pytest.mark.asyncio
+async def test_ensure_loaded_reads_disk_only_once(tmp_path: Path) -> None:
+    path = tmp_path / "sessions.db"
+    store = SessionStore(_settings(), max_history=40, storage=SessionStorage(path))
+    session = await store.ensure_loaded(1)
+    session.add("user", "сохранённое", 40)
+    await store.save(1, session)
+    # Дальше источник правды — память: диск не должен затирать более свежее.
+    session.add("user", "свежее", 40)
+    again = await store.ensure_loaded(1)
+    assert again is session
+    assert [m.content for m in again.history] == ["сохранённое", "свежее"]
+
+
+@pytest.mark.asyncio
+async def test_ensure_loaded_survives_unreadable_payload(tmp_path: Path) -> None:
+    path = tmp_path / "sessions.db"
+    storage = SessionStorage(path)
+    await storage.save(4, "{битый json")
+    store = SessionStore(_settings(), max_history=40, storage=storage)
+    session = await store.ensure_loaded(4)
+    assert session.history == []
+    assert session.settings.model == _settings().model
+
+
+@pytest.mark.asyncio
+async def test_save_and_forget_are_noops_without_storage() -> None:
+    store = SessionStore(_settings(), max_history=40)
+    session = await store.ensure_loaded(1)
+    await store.save(1, session)
+    await store.forget(1, session)
+    assert store.storage is None
+
+
+@pytest.mark.asyncio
+async def test_forget_clears_history_but_keeps_settings(tmp_path: Path) -> None:
+    path = tmp_path / "sessions.db"
+    store = SessionStore(_settings(), max_history=40, storage=SessionStorage(path))
+    session = await store.ensure_loaded(1)
+    session.settings.system = "оставить"
+    session.add("user", "старое", 40)
+    await store.save(1, session)
+    session.reset_history()
+    await store.forget(1, session)
+
+    fresh = SessionStore(_settings(), max_history=40, storage=SessionStorage(path))
+    restored = await fresh.ensure_loaded(1)
+    assert restored.history == []
+    assert restored.settings.system == "оставить"

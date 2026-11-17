@@ -6,6 +6,7 @@ import asyncio
 import html
 import logging
 import re
+from pathlib import Path
 
 from aiogram import Bot, Dispatcher, F, Router
 from aiogram.exceptions import TelegramBadRequest
@@ -39,6 +40,7 @@ from chat_bot.settings import (
     UserSettings,
 )
 from chat_bot.state import Session, SessionStore
+from chat_bot.storage import SessionStorage
 
 logger = logging.getLogger(__name__)
 
@@ -104,7 +106,7 @@ class BotApp:
             if not self._allowed(uid) or uid is None:
                 await message.answer(DENIED_TEXT)
                 return
-            session = self.store.get(uid)
+            session = await self.store.ensure_loaded(uid)
             await message.answer(
                 self._main_text(session),
                 reply_markup=kb.main_menu_keyboard(get_model(session.settings.model)),
@@ -117,9 +119,10 @@ class BotApp:
             if not self._allowed(uid) or uid is None:
                 await message.answer(DENIED_TEXT)
                 return
-            session = self.store.get(uid)
+            session = await self.store.ensure_loaded(uid)
             async with session.lock:
                 session.reset_history()
+            await self.store.forget(uid, session)
             await message.answer(
                 "🧹 История очищена. Начните новый диалог.",
                 reply_markup=kb.main_menu_keyboard(get_model(session.settings.model)),
@@ -132,7 +135,7 @@ class BotApp:
             if not self._allowed(uid) or uid is None:
                 await message.answer(DENIED_TEXT)
                 return
-            session = self.store.get(uid)
+            session = await self.store.ensure_loaded(uid)
             await message.answer(
                 kb.models_text(get_model(session.settings.model)),
                 reply_markup=kb.models_keyboard(session.settings.model),
@@ -145,7 +148,7 @@ class BotApp:
             if not self._allowed(uid) or uid is None:
                 await message.answer(DENIED_TEXT)
                 return
-            session = self.store.get(uid)
+            session = await self.store.ensure_loaded(uid)
             info = get_model(session.settings.model)
             if info is None or not info.capabilities.reasoning:
                 await message.answer("Модель не поддерживает reasoning.")
@@ -165,7 +168,7 @@ class BotApp:
             if not self._allowed(uid) or uid is None:
                 await message.answer(DENIED_TEXT)
                 return
-            session = self.store.get(uid)
+            session = await self.store.ensure_loaded(uid)
             info = get_model(session.settings.model)
             if info is None or not info.capabilities.verbosity:
                 await message.answer("Модель не поддерживает verbosity.")
@@ -202,10 +205,11 @@ class BotApp:
             if not self._allowed(uid) or uid is None:
                 await message.answer(DENIED_TEXT)
                 return
-            session = self.store.get(uid)
+            session = await self.store.ensure_loaded(uid)
             async with session.lock:
                 session.reset_settings()
                 session.reset_history()
+            await self.store.save(uid, session)
             await message.answer(
                 "↩️ Настройки сброшены к значениям по умолчанию, история очищена.",
                 reply_markup=kb.main_menu_keyboard(get_model(session.settings.model)),
@@ -226,7 +230,7 @@ class BotApp:
             if not self._allowed(uid) or uid is None:
                 await message.answer(DENIED_TEXT)
                 return
-            session = self.store.get(uid)
+            session = await self.store.ensure_loaded(uid)
             text = message.text or ""
 
             # Ожидаем ввод system prompt из меню.
@@ -245,7 +249,7 @@ class BotApp:
         if not self._allowed(uid) or uid is None:
             await message.answer(DENIED_TEXT)
             return
-        session = self.store.get(uid)
+        session = await self.store.ensure_loaded(uid)
 
         error = attachment_error(message.photo or [], message.document)
         if error is not None:
@@ -342,6 +346,9 @@ class BotApp:
 
         answer = completion.text or "(пустой ответ)"
         footer = _cost_footer(s.model, completion)
+        uid = _uid(message)
+        if uid is not None:
+            await self.store.save(uid, session)
         await _send_answer(message, answer, footer)
 
     async def _maybe_compress(self, session: Session) -> None:
@@ -375,7 +382,7 @@ class BotApp:
         if not self._allowed(uid):
             await callback.answer(DENIED_TEXT, show_alert=True)
             return
-        session = self.store.get(uid)
+        session = await self.store.ensure_loaded(uid)
         data = callback.data or ""
         msg = callback.message
         if not isinstance(msg, Message):
@@ -385,6 +392,9 @@ class BotApp:
 
         async def show(text: str, markup: InlineKeyboardMarkup) -> None:
             await msg.edit_text(text, reply_markup=markup, parse_mode="HTML")
+            # Любая ветка меню меняет настройки или историю — сохраняем сразу,
+            # чтобы рестарт не откатил выбор пользователя.
+            await self.store.save(uid, session)
             await callback.answer()
 
         if data == kb.CB_MENU:
@@ -558,6 +568,9 @@ class BotApp:
             session.pending_input = "system"
             return
         session.settings.system = text.strip()
+        uid = _uid(message)
+        if uid is not None:
+            await self.store.save(uid, session)
         await message.answer(
             "System prompt сохранён.",
             reply_markup=kb.main_menu_keyboard(get_model(session.settings.model)),
@@ -648,7 +661,19 @@ async def run_bot(settings: Settings) -> None:
         compression_on=settings.default_compression_on,
         keep_recent=settings.default_keep_recent,
     )
-    store = SessionStore(defaults=defaults, max_history=settings.max_history)
+    storage = SessionStorage(Path(settings.session_db) if settings.session_db else None)
+    if storage.enabled:
+        logger.info("persist сессий: %s", storage.path)
+    else:
+        logger.warning(
+            "persist сессий выключен (SESSION_DB=%r) — история живёт только в памяти",
+            settings.session_db,
+        )
+    store = SessionStore(
+        defaults=defaults,
+        max_history=settings.max_history,
+        storage=storage,
+    )
     llm = LLMClient(
         api_key=settings.routerai_api_key,
         base_url=settings.routerai_base_url,

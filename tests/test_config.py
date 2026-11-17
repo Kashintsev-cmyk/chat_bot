@@ -73,3 +73,13 @@ def test_keep_recent_must_be_positive() -> None:
     env = {**BASE_ENV, "KEEP_RECENT": "0"}
     with pytest.raises(ValueError, match="KEEP_RECENT"):
         Settings.from_env(env)
+
+
+def test_session_db_defaults_to_empty() -> None:
+    """Пусто = персиста нет: история живёт только в памяти процесса."""
+    assert Settings.from_env(BASE_ENV).session_db == ""
+
+
+def test_session_db_parsed_from_env() -> None:
+    env = {**BASE_ENV, "SESSION_DB": "  /var/lib/chat-bot/sessions.db  "}
+    assert Settings.from_env(env).session_db == "/var/lib/chat-bot/sessions.db"

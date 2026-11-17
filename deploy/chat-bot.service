@@ -5,6 +5,9 @@
 #   sudo systemctl daemon-reload
 #   sudo systemctl enable --now chat-bot
 #
+# Персист истории (SESSION_DB=/var/lib/chat-bot/sessions.db) включается двумя
+# строками ниже — StateDirectory=chat-bot и ReadWritePaths=/var/lib/chat-bot.
+# Без них unit работает, но история не переживает рестарт.
 [Unit]
 Description=chat_bot Telegram bot (Claude Haiku / Sonnet / Opus via RouterAI)
 After=network-online.target
@@ -24,6 +27,12 @@ RestartSec=5
 StandardOutput=journal
 StandardError=journal
 SyslogIdentifier=chat-bot
+# Каталог состояния: systemd создаст /var/lib/chat-bot и размонтирует его
+# writable поверх ProtectSystem=strict. Без этой строки SQLite получит
+# read-only ФС и персист молча отключится (см. chat_bot/storage.py).
+# В .env при этом должен быть SESSION_DB=/var/lib/chat-bot/sessions.db
+StateDirectory=chat-bot
+StateDirectoryMode=0700
 
 # Песочница
 NoNewPrivileges=true
@@ -37,10 +46,11 @@ RestrictRealtime=true
 RestrictSUIDSGID=true
 LockPersonality=true
 
-# Что боту разрешено писать: только собственная директория состояния, если появится.
+# Что боту разрешено писать: только собственный каталог состояния.
 # Код и .env — только чтение.
 ReadOnlyPaths=/home/botuser/bots/chat_bot/chat_bot
 ReadOnlyPaths=/home/botuser/bots/chat_bot/.env
+ReadWritePaths=/var/lib/chat-bot
 
 [Install]
 WantedBy=multi-user.target

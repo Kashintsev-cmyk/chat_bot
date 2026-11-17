@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from dataclasses import dataclass, field
 
 from chat_bot.compression import CompressionState
 from chat_bot.messages import MAX_IMAGE_MESSAGES, Message, Role
 from chat_bot.settings import UserSettings
+from chat_bot.storage import SessionStorage, dump, restore
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -60,10 +64,18 @@ def trim(history: list[Message], max_history: int) -> list[Message]:
 
 
 class SessionStore:
-    def __init__(self, defaults: UserSettings, max_history: int) -> None:
+    def __init__(
+        self,
+        defaults: UserSettings,
+        max_history: int,
+        storage: SessionStorage | None = None,
+    ) -> None:
         self._defaults = defaults
         self._max_history = max_history
+        self._storage = storage
         self._sessions: dict[int, Session] = {}
+        # Пользователи, чья сессия уже прочитана с диска (или заведена заново).
+        self._loaded: set[int] = set()
 
     @property
     def max_history(self) -> int:
@@ -73,19 +85,58 @@ class SessionStore:
     def defaults(self) -> UserSettings:
         return self._defaults
 
+    @property
+    def storage(self) -> SessionStorage | None:
+        return self._storage
+
+    def _fresh(self) -> UserSettings:
+        return UserSettings(
+            model=self._defaults.model,
+            system=self._defaults.system,
+            reasoning_effort=self._defaults.reasoning_effort,
+            verbosity=self._defaults.verbosity,
+            max_tokens=self._defaults.max_tokens,
+            compression_on=self._defaults.compression_on,
+            keep_recent=self._defaults.keep_recent,
+        )
+
     def get(self, user_id: int) -> Session:
         session = self._sessions.get(user_id)
         if session is None:
-            session = Session(
-                settings=UserSettings(
-                    model=self._defaults.model,
-                    system=self._defaults.system,
-                    reasoning_effort=self._defaults.reasoning_effort,
-                    max_tokens=self._defaults.max_tokens,
-                    compression_on=self._defaults.compression_on,
-                    keep_recent=self._defaults.keep_recent,
-                ),
-                defaults=self._defaults,
-            )
+            session = Session(settings=self._fresh(), defaults=self._defaults)
             self._sessions[user_id] = session
         return session
+
+    async def ensure_loaded(self, user_id: int) -> Session:
+        """Вернуть сессию, при первом обращении подняв её с диска.
+
+        Один раз на пользователя: дальше источник правды — память, а на диск
+        пишем после каждого изменения (`save`/`forget`).
+        """
+        if user_id in self._loaded:
+            return self.get(user_id)
+        self._loaded.add(user_id)
+        session = self.get(user_id)
+        if self._storage is None or not self._storage.enabled:
+            return session
+        raw = await self._storage.load(user_id)
+        if raw is None:
+            return session
+        restored = restore(raw, self._defaults, self._max_history)
+        if restored is None:
+            logger.warning("сессия %s в базе нечитаема, начинаем заново", user_id)
+            return session
+        session.settings = restored.settings
+        session.history = restored.history
+        session.compression.summary = restored.summary
+        return session
+
+    async def save(self, user_id: int, session: Session) -> None:
+        if self._storage is None or not self._storage.enabled:
+            return
+        payload = dump(session.settings, session.history, session.compression)
+        await self._storage.save(user_id, payload)
+
+    async def forget(self, user_id: int, session: Session) -> None:
+        """История стёрта — убрать с диска, но настройки оставить."""
+        await self.save(user_id, session)

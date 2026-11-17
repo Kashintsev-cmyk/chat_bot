@@ -49,6 +49,8 @@ class Settings:
     default_keep_recent: int = 6
     # Жёсткий потолок истории (сообщений), сверх порога сжатия.
     max_history: int = 40
+    # Файл SQLite с сессиями. Пусто — история живёт только в памяти процесса.
+    session_db: str = ""
     # Пустой набор = доступ открыт всем пользователям.
     allowed_user_ids: frozenset[int] = field(default_factory=frozenset)
 
@@ -93,5 +95,6 @@ class Settings:
             default_compression_on=compression not in ("0", "false", "no", "off"),
             default_keep_recent=keep_recent,
             max_history=max_history,
+            session_db=source.get("SESSION_DB", "").strip(),
             allowed_user_ids=_parse_user_ids(source.get("ALLOWED_USER_IDS", "")),
         )
