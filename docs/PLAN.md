@@ -39,14 +39,16 @@
   `reset_history()`. Сброс настроек есть лишь в меню (`CB_RESET_CONFIRM`,
   bot.py:452-455), где вызываются оба. Фикс: либо `reset_settings()` в
   `on_reset`, либо честный текст в `/help`.
-- **N6 (P1)** — история живёт только в памяти: `state.py:48`
-  `self._sessions: dict[int, Session]`. Каждый деплой идёт через
-  `pkill -9 -f "python -m chat_bot"` → теряются история **и** `CompressionState.summary`.
-  Ключ — только `user_id` (`state.py:58`): DM и группа одного юзера делят
-  историю. Риск низкий: `ALLOWED_USER_IDS=201821839` (один юзер, групп нет).
-  **Важно для реализации:** unit'ы (`deploy/` + `/etc/systemd/system/`) имеют
-  `ProtectSystem=strict` и **не имеют `ReadWritePaths`** → запись SQLite упадёт.
-  Нужен явный `ReadWritePaths` в unit'е (это правка от root, см. §Инфраструктура).
+- **N6 (P1, код закрыт, эксплуатация — за root)** — история жила только в памяти:
+  `state.py:48` `self._sessions: dict[int, Session]`. Каждый деплой идёт через
+  `pkill -9 -f "python -m chat_bot"` → терялись история **и**
+  `CompressionState.summary`. Закрыто коммитом `0f20247`:
+  `chat_bot/storage.py` (SQLite + graceful-деградация до памяти),
+  `SessionStore.ensure_loaded()` (однократная подгрузка с диска), `save`/`forget`
+  после каждого изменения, `SESSION_DB` в `config.py`. В unit'ы добавлены
+  `StateDirectory=chat-bot` + `ReadWritePaths=/var/lib/chat-bot`.
+  Ключ по-прежнему только `user_id`: DM и группа одного юзера делят историю.
+  Риск низкий — `ALLOWED_USER_IDS=201821839` (один юзер, групп нет).
 - **N7 (P2)** — `bot.py:242-252`: любой `LLMError` → `ERROR_TEXT`, fallback-цепочки
   нет. Retryable-ошибка после `_with_retry` (3 попытки) убивает запрос, хотя
   соседняя модель ответила бы. История при ошибке откатывается корректно (`pop`).
@@ -84,6 +86,15 @@
 - [x] compression.py: PTL_MAX_RETRIES / drop_oldest_rounds публичные
 - [x] tests/test_llm_retry.py: 5 кейсов
 
+### Находки N1–N6 (закрыты)
+- [x] N1: медиа (фото/документ) — `chat_bot/images.py`, `_on_media`, vision-гейт  (961d781)
+- [x] N2: `verbosity` доходит до запроса  (f436ae0)
+- [x] N3: валидация ответа провайдера вместо `TypeError`  (f436ae0)
+- [x] N4: порог long-context из реестра моделей  (fea147c)
+- [x] N5: `/reset` сбрасывает и настройки, и историю  (95aa007)
+- [x] N6: SQLite-персист сессий + `StateDirectory`/`ReadWritePaths` в эталоне unit'а  (0f20247)
+- ⚠️ N6 требует применения unit'а от root — см. §Инфраструктура
+
 ### Меню (M0–M4a, закрыт)
 - [x] M0: handler для CB_NOOP (tier-заголовки)  (a8cd6ba)
 - [x] M1: tier-подменю моделей  (da03547)
@@ -95,33 +106,25 @@
 
 ### Порядок работ
 
-1. N1 — хендлер для фото/документов (молчание бота — худший из симптомов)
-2. N2 — verbosity в запрос (одна строка, закрывает «мёртвую» функцию)
-3. N3 — валидация ответа провайдера (иначе причина ошибок не видна)
-4. N4 — порог long-context из caps вместо константы
-5. N5 — привести `/reset` и `/help` к согласию
-6. N6 — персистентность истории (+ ReadWritePaths, нужен root)
+1. ~~N1~~ — закрыт (961d781)
+2. ~~N2~~ — закрыт (f436ae0)
+3. ~~N3~~ — закрыт (f436ae0)
+4. ~~N4~~ — закрыт (fea147c)
+5. ~~N5~~ — закрыт (95aa007)
+6. ~~N6~~ — код закрыт (0f20247); осталось применение unit'а от root
 7. N7 — fallback-цепочка моделей
 8. M3 / M4b / M5 — меню (косметика)
 9. P1.2 — refresh_models() с TTL (последнее: реестр меняется раз в полгода)
 
-### P0.5 — image + text-only модель (= N1)
-Сейчас: фото не обрабатывается вообще. Нужно: хендлер на `F.photo | F.document`,
-проверка `caps.vision` текущей модели, при отсутствии — отказ + кнопка switch
-на vision-модель того же tier.
+### P1.3 — session key (chat_id, user_id) + SQLite  ← половина закрыта
+SQLite-персист готов (`chat_bot/storage.py`, `0f20247`). Осталось: ключ сейчас
+только `user_id`, поэтому DM и группа одного юзера делят историю. Для одного
+пользователя без групп это не проявляется; менять ключ — вместе с появлением
+групп.
 
-### P0.6 — verbosity в основной запрос (= N2)
-`_chat()` → `complete_with_ptl_retry(..., verbosity=s.verbosity)`. Плюс тест,
-что значение доходит до `build_request_kwargs`.
-
-### P0.7 — валидация ответа провайдера (= N3)
-`llm.py:232` — если `response.choices` пуст/None, поднять `LLMError` с текстом
-из тела ответа (`response.model_extra`/`error`) вместо `TypeError`.
-Тест-кейс: HTTP 200 + тело с `error`.
-
-### P1.3 — session key (chat_id, user_id) + SQLite
-Сейчас user_id → все группы делят историю. In-memory → рестарт = потеря.
-Блокирует N6. Требует `ReadWritePaths` в unit'е (root).
+### Закрытые пункты (P0.5/P0.6/P0.7)
+Перенесены в §Сделано — см. N1 (961d781), N2 и N3 (f436ae0). Здесь не дублирую,
+чтобы план не противоречил сам себе.
 
 ### P1.4 — fallback-цепочка Opus→Sonnet→Haiku (= N7)
 При LLMError(retryable=True) после _with_retry — следующая модель, футер
@@ -143,9 +146,14 @@ ALLOWED_MODELS в .env + pull /v1/models TTL 1ч + non-blocking + fallback
       Причина: `botuser` имеет `NOPASSWD: botctl *` и docker read-only, но не
       `sudo cp/sed/systemctl`. `chat-bot.service` живёт в systemd, но не в
       `botctl`. До этого — только `pkill -9 -f "python -m chat_bot"` (Restart=on-failure).
-- [ ] Для N6/P1.3: добавить `ReadWritePaths=<каталог данных>` в unit.
-      Сейчас `ProtectSystem=strict` + `ReadOnlyPaths` на `chat_bot/` и `.env`,
-      а `ReadWritePaths` **не задан** → запись SQLite упадёт на первом INSERT.
+- [x] Для N6/P1.3: `ReadWritePaths` в эталонном unit'е (`deploy/chat-bot.service`).
+      Добавлены `StateDirectory=chat-bot` + `StateDirectoryMode=0700` +
+      `ReadWritePaths=/var/lib/chat-bot`. В `.env` нужен
+      `SESSION_DB=/var/lib/chat-bot/sessions.db`.
+      **Осталось от root** — то же в `/etc/systemd/system/chat-bot.service`:
+      `sudo cp deploy/chat-bot.service /etc/systemd/system/chat-bot.service &&
+       sudo systemctl daemon-reload && sudo systemctl restart chat-bot`.
+      Без этого бот работает как раньше (в памяти) и пишет warning в журнал.
 
 ## Отложено
 
