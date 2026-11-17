@@ -1,6 +1,7 @@
 # chat_bot
 
-Telegram-бот с моделями Claude 5.5 через RouterAI: Haiku 5.5, Sonnet 5.5 и Opus 5.5.
+Telegram-бот с моделями Claude 5.5 / GPT-6 / DeepSeek через RouterAI (8 моделей,
+capability-реестр — `chat_bot/models.py`).
 Архитектура (aiogram 3 + OpenAI-совместимый клиент RouterAI, настройки из окружения)
 взята из agent-coder.
 
@@ -8,15 +9,22 @@ Telegram-бот с моделями Claude 5.5 через RouterAI: Haiku 5.5, S
 
 - `/start` — приветствие и подсказка
 - `/settings` — меню настроек (кнопками):
-  - модель: Haiku 5.5 / Sonnet 5.5 / Opus 5.5 (у каждого пользователя своя);
-  - reasoning effort — уровень рассуждений (`none`, `low`, `medium`, `high`, `max`;
+  - модель — из capability-реестра, по tier'ам (fast / balanced / premium);
+  - reasoning effort — уровень рассуждений (`low`, `medium`, `high`, `xhigh`, `max`;
     доступные уровни зависят от модели);
-  - `max_tokens` — лимит токенов ответа;
+  - verbosity — длина ответа (`low`, `medium`, `high`, `xhigh`, `max`;
+    доступные уровни зависят от модели);
+  - `max_tokens` — лимит токенов ответа, зажимается под лимит модели;
   - сжатие истории — вкл/выкл и сколько последних сообщений оставлять без сжатия;
   - system prompt — ввод текстом;
   - сброс настроек к значениям по умолчанию
-- `/reset` — очистка истории диалога (настройки остаются)
+- `/reset` — сброс настроек **и** очистка истории диалога
+- `/new` — новая сессия (очистить историю, настройки сохранить)
+- `/model`, `/reasoning`, `/verbosity`, `/help` — быстрый доступ без меню
 - Любой текст — запрос к выбранной модели с учётом истории
+- Фото и картинки-документы — модель с `vision` их смотрит (`chat_bot/images.py`);
+  на модели без `vision` — понятный отказ. Стикеры, голос, видео, аудио и
+  геолокация пока не обрабатываются (см. §Известные ограничения)
 - Сжатие истории: когда диалог становится длинным, старая часть суммаризуется
   моделью `SUMMARY_MODEL`; при повторных неудачах сжатие временно отключается
   (cooldown), чтобы не ломать диалог
@@ -47,6 +55,7 @@ Telegram-бот с моделями Claude 5.5 через RouterAI: Haiku 5.5, S
 | `COMPRESSION_ON` | сжатие истории по умолчанию (`1`/`0`) | `1` |
 | `KEEP_RECENT` | сообщений без сжатия по умолчанию | `6` |
 | `MAX_HISTORY` | жёсткий потолок истории, сообщений | `40` |
+| `SESSION_DB` | путь к SQLite-файлу сессий; пусто = только память | пусто |
 | `ALLOWED_USER_IDS` | id через запятую; пусто = доступ всем | пусто |
 
 ## Запуск
@@ -55,24 +64,24 @@ Telegram-бот с моделями Claude 5.5 через RouterAI: Haiku 5.5, S
 
 ## systemd
 
-Шаблон: `deploy/chat_bot-bot.service` (работает от `botuser`, читает `.env`,
+Шаблон: `deploy/chat-bot.service` (работает от `botuser`, читает `.env`,
 логи в journal). Установка в систему требует root:
 
-    sudo cp deploy/chat_bot-bot.service /etc/systemd/system/
+    sudo cp deploy/chat-bot.service /etc/systemd/system/
     sudo systemctl daemon-reload
-    sudo systemctl enable --now chat_bot-bot
+    sudo systemctl enable --now chat-bot
 
-Логи: `journalctl -u chat_bot-bot -f`.
+Логи: `journalctl -u chat-bot -f`.
 
 ## Перезапуск (systemd-бот)
 
-    sudo systemctl restart chat_bot-bot.service
+    sudo systemctl restart chat-bot.service
 
-Короткий вариант через botctl:
+Короткий вариант через botctl (после добавления сервиса в `SERVICES`):
 
-    sudo botctl restart chat_bot-bot
-    sudo botctl status chat_bot-bot
-    sudo botctl logs-follow chat_bot-bot
+    sudo botctl restart chat-bot
+    sudo botctl status chat-bot
+    sudo botctl logs-follow chat-bot
 
 Если systemctl отвечает Unit … could not be found — имя юнита
 расходится с ожидаемым, проверьте systemctl list-units | grep chat.
@@ -89,21 +98,31 @@ Telegram-бот с моделями Claude 5.5 через RouterAI: Haiku 5.5, S
     chat_bot/
       __main__.py     # точка входа: загрузка .env, логирование, запуск
       bot.py          # BotApp: команды, callbacks меню, диалог с компрессией
-      compression.py  # split_point, compress (с retry и cooldown), build_context
+      compression.py  # split_point, should_compress, compress (retry + cooldown), build_context
       config.py       # Settings.from_env с валидацией
-      keyboards.py    # меню /settings
+      formatting.py   # разбиение длинных ответов под лимит Telegram
+      images.py       # загрузка и подготовка картинок под vision-модели
+      keyboards.py    # меню /settings, tier-подменю
       llm.py          # build_request_kwargs, клиент поверх AsyncOpenAI (RouterAI)
+      llm_retry.py    # complete_with_ptl_retry: drop 20% истории при PTL
       messages.py     # Message (вынесен для разрыва циклического импорта)
-      models.py       # каталог из трёх моделей и их capabilities
-      settings.py     # UserSettings: модель, system, reasoning, max_tokens, сжатие
+      models.py       # capability-реестр: 8 моделей, tier, vision/reasoning/verbosity
+      pricing.py      # стоимость ответа из usage.cost + fallback TARIFFS
+      settings.py     # UserSettings: модель, system, reasoning, verbosity, max_tokens, сжатие
       state.py        # Session и SessionStore: история, lock на пользователя
+      storage.py      # SQLite-персист сессий + graceful-деградация до памяти
     tests/            # pytest (asyncio_mode=auto)
-    deploy/           # systemd-юнит
+    deploy/           # systemd-юнит (chat-bot.service)
     main.py           # альтернативный entry point
 
 ## Известные ограничения
 
-- Сессии и история хранятся в памяти: после перезапуска бота они теряются.
+- Сессии и история персистентны только при заданном `SESSION_DB` и при юните
+  с `StateDirectory`/`ReadWritePaths`; иначе хранятся в памяти и теряются после
+  перезапуска (в журнале — `persist отключён: …`). На текущей машине живой unit
+  ещё не обновлён — см. `docs/PLAN.md` §Инфраструктура.
 - Нет fallback между моделями при ошибках RouterAI (есть только сообщение об ошибке).
+- Стикеры, голос, видео, аудио и геолокация не обрабатываются: catch-all
+  хендлера нет, бот на них молчит.
 - Нет стриминга ответа: пользователь ждёт полный ответ модели.
 - Работа с реальным Telegram и RouterAI проверена только тестами, без живого прогона.
