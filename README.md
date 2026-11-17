@@ -32,6 +32,23 @@ capability-реестр — `chat_bot/models.py`).
 - Длинные ответы делятся на части по лимиту Telegram (4096 символов)
 - Ограничение доступа по `ALLOWED_USER_IDS`
 
+## Футер ответа
+
+Под каждым ответом модели — строка в `<blockquote>` (серый блок в Telegram):
+
+```
+💰 in 1240 / out 380 [· 🧠 205] [· cache 900] · 0.42₽
+```
+
+- `in` / `out` — токены промпта и ответа (из `usage` RouterAI).
+- `🧠` — reasoning_tokens, только если > 0 (Claude через RouterAI отдаёт 0 —
+  тогда блок не показывается; см. §Известные ограничения).
+- `cache` — cached_tokens, если провайдер вернул (prompt caching).
+- `₽` — стоимость: `usage.cost` от RouterAI, fallback — `pricing.estimate_cost`.
+
+Стиль — как `render_usage` в agent-coder (blockquote + компактные `in / out`).
+Реализация: `_cost_footer` в `chat_bot/bot.py`.
+
 ## Установка
 
     python3.12 -m venv .venv

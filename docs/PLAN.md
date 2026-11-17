@@ -123,6 +123,14 @@
 - [x] M2b: UI verbosity  (ac67246)
 - [x] M4a: /new /model /reasoning /verbosity /help + set_my_commands  (b46aa8f)
 
+### Футер ответа (958a446)
+- [x] blockquote-стиль как render_usage в agent-coder:
+      `<blockquote>💰 in X / out Y [· 🧠 Z] [· cache C] · N.NN₽</blockquote>`
+- [x] Completion + cache_read_tokens (prompt_tokens_details.cached_tokens)
+- [x] _send_answer больше не эскейпит footer через html.escape
+- [ ] N7 «футер отвечено X» (model name) — не входит; P1.4 (fallback)
+      реально нужна для отличия fallback-ответа
+
 ## Открыто
 
 ### Порядок работ
@@ -168,6 +176,9 @@ SQLite-персист готов (`chat_bot/storage.py`, `0f20247`). Остал�
       `sudo cp/sed/systemctl`. `chat-bot.service` живёт в systemd, но не в
       `botctl`. До этого — только `pkill -9 -f "python -m chat_bot"` (Restart=on-failure).
 - [x] Для N6/P1.3: `ReadWritePaths` в эталонном unit'е (`deploy/chat-bot.service`).
+- [x] Применено root'ом 2026-11-17: journal 10:07 `persist сессий включён:
+      /var/lib/chat-bot/sessions.db`, каталог `0700 botuser:botuser`,
+      `sessions.db` пишется. N6 закрыт по факту, не только в коде.
       Добавлены `StateDirectory=chat-bot` + `StateDirectoryMode=0700` +
       `ReadWritePaths=/var/lib/chat-bot`. В `.env` нужен
       `SESSION_DB=/var/lib/chat-bot/sessions.db`.
