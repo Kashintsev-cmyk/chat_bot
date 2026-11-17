@@ -318,6 +318,7 @@ class BotApp:
                     system=s.system,
                     max_tokens=s.max_tokens,
                     reasoning_effort=s.reasoning_effort,
+                    verbosity=s.verbosity,
                 )
             except asyncio.CancelledError:
                 raise

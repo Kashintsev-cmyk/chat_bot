@@ -120,6 +120,27 @@ class Completion:
     cost: float | None = None
 
 
+def _response_error(response: Any) -> str | None:
+    """Текст ошибки, если провайдер вернул её в теле ответа с кодом 200.
+
+    RouterAI (как прокси) умеет отдать HTTP 200 и `{"error": {...}}` без
+    `choices`. Без этой проверки падаем на `choices[0]` с TypeError, и
+    настоящая причина теряется.
+    """
+    error = getattr(response, "error", None)
+    if error is None:
+        extra = getattr(response, "model_extra", None) or {}
+        error = extra.get("error")
+    if not error:
+        return None
+    if isinstance(error, dict):
+        message = error.get("message") or error.get("code")
+        provider = (error.get("metadata") or {}).get("provider_name")
+        text = str(message or "unknown error")
+        return f"{provider}: {text}" if provider else text
+    return str(error)
+
+
 def _read_usage(response: Any) -> tuple[int, int, int, float | None]:
     """Токены и cost из ответа RouterAI."""
     raw = getattr(response, "usage", None)
@@ -229,7 +250,15 @@ class LLMClient:
                 raise LLMError(str(exc), retryable=False) from exc
 
         response = await _with_retry(_call)
-        content = response.choices[0].message.content or ""
+        error = _response_error(response)
+        if error is not None:
+            # Тело с ошибкой вместо ответа: причина видна, retry не поможет.
+            logger.warning("провайдер вернул ошибку в теле ответа: %s", error)
+            raise LLMError(error, retryable=False)
+        choices = getattr(response, "choices", None)
+        if not choices:
+            raise LLMError("провайдер вернул пустой ответ без choices", retryable=False)
+        content = choices[0].message.content or ""
         input_tokens, output_tokens, reasoning_tokens, cost = _read_usage(response)
         return Completion(
             text=content,
