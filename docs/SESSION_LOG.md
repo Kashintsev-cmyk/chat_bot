@@ -35,3 +35,26 @@
 - P1: model_catalog.py (API+TTL) — сейчас models.py статический.
 - P2: streaming SSE, web_search tool-loop.
 - agent-coder: mypy pre-existing 24 errors (loop.py, __main__.py).
+
+## Дополнение 2026-11-17 (вечер)
+
+### chat_bot: model_catalog.py (P1)
+- 78d2be9 feat(chat_bot): API-driven model catalog with TTL cache
+  ModelCatalog (fallback → cache → api) через AsyncOpenAI,
+  tier деривится по pricing.prompt (fast ≤15, balanced ≤200, premium >200).
+  MODELS_CACHE_TTL=24ч, ~/.cache/chat_bot/models.json, unit ReadWritePaths.
+- 230389c feat(chat_bot): activate model catalog on startup
+  catalog.init+refresh в __main__.py (ошибка API не блокирует старт),
+  _catalog_refresh_loop в bot.py через asyncio.create_task.
+- tests: test_model_catalog.py (6), test_catalog_refresh.py (1).
+
+### Закрыто (было в открытых)
+- PTL-retry — уже реализован (llm_retry.py + compression.py),
+  проверено, патч не требовался.
+- P1.1 model_catalog.py — сделано (78d2be9 + 230389c).
+
+### Осталось (следующая сессия)
+- P1: fallback-цепочка моделей (Opus→Sonnet→Haiku на 429).
+- P1: суточный ₽-лимит на пользователя.
+- P2: streaming SSE, web_search tool-loop.
+
