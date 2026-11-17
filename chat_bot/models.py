@@ -1,8 +1,8 @@
 """Каталог моделей (RouterAI) и их возможности.
 
-Источник правды — /v1/models + behavioural probe (docs/capabilities.json),
-снято 2026-11-16. При обновлении каталога RouterAI — перегенерировать
-capabilities.json и обновить таблицу здесь.
+Источник правды — /v1/models + behavioural probe (снято 2026-11-16).
+При обновлении каталога RouterAI — перепроверить capabilities и обновить
+таблицу здесь; см. docs/PLAN.md §Известные ограничения.
 
 Известные особенности (probe):
 - Claude 5.5: RouterAI принимает все 5 уровней reasoning_effort, но
