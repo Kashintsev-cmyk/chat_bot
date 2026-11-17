@@ -147,15 +147,24 @@ class BotApp:
             if chat_id is None:
                 await message.answer(DENIED_TEXT)
                 return
-            session = await self.store.ensure_loaded(chat_id)
-            async with session.lock:
-                session.reset_history()
-            await self.store.forget(chat_id, session)
+            await self.store.ensure_loaded(chat_id)
+            name = (message.text or "").partition(" ")[2].strip() or None
+            session = self.store.create(chat_id, name)
+            await self.store.save(chat_id, session)
             await message.answer(
-                "🧹 История очищена. Начните новый диалог.",
+                f"🆕 Начата новая сессия: <b>{html.escape(self.store.active_name(chat_id))}</b>.",
                 reply_markup=kb.main_menu_keyboard(get_model(session.settings.model)),
                 parse_mode="HTML",
             )
+
+        @router.message(Command("sessions"))
+        async def on_sessions(message: Message) -> None:
+            chat_id = self._session_key(message)
+            if chat_id is None:
+                await message.answer(DENIED_TEXT)
+                return
+            await self.store.ensure_loaded(chat_id)
+            await self._show_sessions(message, chat_id)
 
         @router.message(Command("model"))
         async def on_model(message: Message) -> None:
@@ -534,7 +543,33 @@ class BotApp:
             await self.store.save(chat_id, session)
             await callback.answer()
 
-        if data == kb.CB_MENU:
+        if data == kb.CB_SESSIONS:
+            await self._show_sessions(msg, chat_id, callback)
+        elif data == f"{kb.CB_SESSIONS}:new":
+            new_session = self.store.create(chat_id)
+            await self.store.save(chat_id, new_session)
+            await msg.edit_text(
+                f"🆕 Начата новая сессия: <b>{html.escape(self.store.active_name(chat_id))}</b>.",
+                reply_markup=kb.main_menu_keyboard(
+                    get_model(new_session.settings.model)
+                ),
+                parse_mode="HTML",
+            )
+            await callback.answer()
+        elif data.startswith(kb.CB_SESSION_SELECT):
+            session_id = data[len(kb.CB_SESSION_SELECT) :]
+            selected = self.store.select(chat_id, session_id)
+            if selected is None:
+                await callback.answer("Сессия не найдена.", show_alert=True)
+                return
+            await self.store.save(chat_id, selected)
+            await msg.edit_text(
+                f"↩️ Возврат к сессии: <b>{html.escape(self.store.active_name(chat_id))}</b>.",
+                reply_markup=kb.main_menu_keyboard(get_model(selected.settings.model)),
+                parse_mode="HTML",
+            )
+            await callback.answer()
+        elif data == kb.CB_MENU:
             session.pending_input = None
             await show(
                 self._main_text(session),
@@ -700,6 +735,38 @@ class BotApp:
             )
         else:
             await callback.answer()
+
+    async def _show_sessions(
+        self,
+        message: Message,
+        chat_id: int,
+        callback: CallbackQuery | None = None,
+    ) -> None:
+        items = self.store.list_sessions(chat_id)
+        text = "🗂 <b>Сессии</b>\nВыберите тему для продолжения:"
+        if callback is not None and isinstance(callback.message, Message):
+            await callback.message.edit_text(
+                text,
+                reply_markup=kb.sessions_keyboard(
+                    [
+                        (item.id, item.name, item.session is self.store.get(chat_id))
+                        for item in items
+                    ]
+                ),
+                parse_mode="HTML",
+            )
+            await callback.answer()
+        else:
+            await message.answer(
+                text,
+                reply_markup=kb.sessions_keyboard(
+                    [
+                        (item.id, item.name, item.session is self.store.get(chat_id))
+                        for item in items
+                    ]
+                ),
+                parse_mode="HTML",
+            )
 
     async def _save_system(self, message: Message, session: Session, text: str) -> None:
         if len(text) > SYSTEM_PROMPT_MAX_LEN:
@@ -867,7 +934,8 @@ async def run_bot(settings: Settings) -> None:
             [
                 BotCommand(command="start", description="🚀 Начать"),
                 BotCommand(command="settings", description="⚙️ Настройки"),
-                BotCommand(command="new", description="🧹 Новая сессия"),
+                BotCommand(command="new", description="🆕 Новая сессия"),
+                BotCommand(command="sessions", description="🗂 Мои сессии"),
                 BotCommand(command="model", description="🤖 Выбрать модель"),
                 BotCommand(command="reasoning", description="💭 Уровень reasoning"),
                 BotCommand(command="verbosity", description="📏 Длина ответа"),

@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from dataclasses import dataclass, field
+import secrets
+from dataclasses import dataclass, field, replace
 
 from chat_bot.compression import CompressionState
 from chat_bot.messages import MAX_FILE_MESSAGES, MAX_IMAGE_MESSAGES, Message, Role
 from chat_bot.settings import UserSettings
-from chat_bot.storage import SessionStorage, dump, restore
+from chat_bot.storage import SessionStorage, dump_chat, restore_chat
 
 logger = logging.getLogger(__name__)
 
@@ -82,6 +83,26 @@ def trim(history: list[Message], max_history: int) -> list[Message]:
     return history[-max_history:]
 
 
+@dataclass
+class NamedSession:
+    id: str
+    name: str
+    session: Session
+
+
+@dataclass
+class ChatSessions:
+    sessions: list[NamedSession]
+    active_id: str
+
+    @property
+    def active(self) -> Session:
+        for item in self.sessions:
+            if item.id == self.active_id:
+                return item.session
+        raise RuntimeError("активная сессия отсутствует")
+
+
 class SessionStore:
     def __init__(
         self,
@@ -92,8 +113,7 @@ class SessionStore:
         self._defaults = defaults
         self._max_history = max_history
         self._storage = storage
-        self._sessions: dict[int, Session] = {}
-        # Чаты, чья сессия уже прочитана с диска (или заведена заново).
+        self._chats: dict[int, ChatSessions] = {}
         self._loaded: set[int] = set()
 
     @property
@@ -119,19 +139,53 @@ class SessionStore:
             keep_recent=self._defaults.keep_recent,
         )
 
+    def _new_session(self, settings: UserSettings | None = None) -> Session:
+        return Session(
+            settings=settings or self._fresh(),
+            defaults=self._defaults,
+        )
+
+    def _chat(self, chat_id: int) -> ChatSessions:
+        if chat_id not in self._chats:
+            session = self._new_session()
+            item = NamedSession(
+                id=secrets.token_hex(4), name="Основная", session=session
+            )
+            self._chats[chat_id] = ChatSessions([item], item.id)
+        return self._chats[chat_id]
+
     def get(self, chat_id: int) -> Session:
-        session = self._sessions.get(chat_id)
-        if session is None:
-            session = Session(settings=self._fresh(), defaults=self._defaults)
-            self._sessions[chat_id] = session
-        return session
+        return self._chat(chat_id).active
+
+    def list_sessions(self, chat_id: int) -> list[NamedSession]:
+        return list(self._chat(chat_id).sessions)
+
+    def create(self, chat_id: int, name: str | None = None) -> Session:
+        chat = self._chat(chat_id)
+        settings = self.get(chat_id).settings
+        item = NamedSession(
+            id=secrets.token_hex(4),
+            name=(name or "Новая сессия").strip()[:40] or "Новая сессия",
+            session=self._new_session(replace(settings)),
+        )
+        chat.sessions.append(item)
+        chat.active_id = item.id
+        return item.session
+
+    def select(self, chat_id: int, session_id: str) -> Session | None:
+        chat = self._chat(chat_id)
+        for item in chat.sessions:
+            if item.id == session_id:
+                chat.active_id = item.id
+                return item.session
+        return None
+
+    def active_name(self, chat_id: int) -> str:
+        chat = self._chat(chat_id)
+        return next(item.name for item in chat.sessions if item.id == chat.active_id)
 
     async def ensure_loaded(self, chat_id: int) -> Session:
-        """Вернуть сессию, при первом обращении подняв её с диска.
-
-        Один раз на пользователя: дальше источник правды — память, а на диск
-        пишем после каждого изменения (`save`/`forget`).
-        """
+        """Восстановить набор сессий чата с диска при первом обращении."""
         if chat_id in self._loaded:
             return self.get(chat_id)
         self._loaded.add(chat_id)
@@ -141,21 +195,20 @@ class SessionStore:
         raw = await self._storage.load(chat_id)
         if raw is None:
             return session
-        restored = restore(raw, self._defaults, self._max_history)
+        restored = restore_chat(raw, self._defaults, self._max_history)
         if restored is None:
-            logger.warning("сессия %s в базе нечитаема, начинаем заново", chat_id)
+            logger.warning("сессии чата %s в базе нечитаемы, начинаем заново", chat_id)
             return session
-        session.settings = restored.settings
-        session.history = restored.history
-        session.compression.summary = restored.summary
-        return session
+        self._chats[chat_id] = restored
+        return restored.active
 
     async def save(self, chat_id: int, session: Session) -> None:
         if self._storage is None or not self._storage.enabled:
             return
-        payload = dump(session.settings, session.history, session.compression)
+        chat = self._chat(chat_id)
+        payload = dump_chat(chat)
         await self._storage.save(chat_id, payload)
 
     async def forget(self, chat_id: int, session: Session) -> None:
-        """История стёрта — убрать с диска, но настройки оставить."""
+        """Совместимость: сохранить состояние после очистки истории."""
         await self.save(chat_id, session)

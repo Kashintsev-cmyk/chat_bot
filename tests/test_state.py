@@ -50,7 +50,16 @@ def test_store_returns_same_session_per_user() -> None:
 def test_sessions_are_isolated() -> None:
     store = SessionStore(defaults=_defaults(MODEL_IDS[0]), max_history=10)
     store.get(1).settings.model = MODEL_IDS[2]
-    assert store.get(2).settings.model == MODEL_IDS[0]
+    store.get(1).add("user", "история первой темы", 10)
+    first = store.get(1)
+    second = store.create(1, "Вторая тема")
+    second.add("user", "другая история", 10)
+    assert store.get(1) is second
+    assert store.select(1, store.list_sessions(1)[0].id) is first
+    assert [m.content for m in store.get(1).history] == ["история первой темы"]
+    assert store.select(1, store.list_sessions(1)[1].id) is second
+    assert [m.content for m in store.get(1).history] == ["другая история"]
+    assert store.get(1).settings.model == MODEL_IDS[2]
 
 
 def test_settings_copy_not_shared_with_defaults() -> None:

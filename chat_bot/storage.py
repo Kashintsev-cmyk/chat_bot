@@ -21,20 +21,26 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import secrets
 import sqlite3
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from chat_bot.compression import CompressionState
 from chat_bot.messages import Message
 from chat_bot.models import get_model
 from chat_bot.settings import UserSettings
 
+if TYPE_CHECKING:
+    from chat_bot.state import ChatSessions
+
 logger = logging.getLogger(__name__)
 
 SCHEMA_VERSION = 2
+SESSION_SCHEMA_VERSION = 2
+CHAT_SCHEMA_VERSION = 3
 
 _CREATE_TABLE = """
 CREATE TABLE IF NOT EXISTS sessions (
@@ -43,6 +49,89 @@ CREATE TABLE IF NOT EXISTS sessions (
     payload    TEXT NOT NULL
 )
 """
+
+
+def dump_chat(chat: ChatSessions) -> str:
+    """Сериализовать все сессии чата и ID активной сессии."""
+    payload = {
+        "v": CHAT_SCHEMA_VERSION,
+        "active_id": chat.active_id,
+        "sessions": [
+            {
+                "id": item.id,
+                "name": item.name,
+                "data": json.loads(
+                    dump(
+                        item.session.settings,
+                        item.session.history,
+                        item.session.compression,
+                    )
+                ),
+            }
+            for item in chat.sessions
+        ],
+    }
+    return json.dumps(payload, ensure_ascii=False)
+
+
+def restore_chat(
+    raw: str, defaults: UserSettings, max_history: int
+) -> ChatSessions | None:
+    """Восстановить v3-набор или преобразовать прежний payload одной сессии."""
+    from chat_bot.state import ChatSessions, NamedSession, Session
+
+    try:
+        payload = json.loads(raw)
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(payload, dict):
+        return None
+
+    if payload.get("v") == SCHEMA_VERSION:
+        restored = restore(raw, defaults, max_history)
+        if restored is None:
+            return None
+        item = NamedSession(
+            id="legacy",
+            name="Основная",
+            session=Session(settings=restored.settings, defaults=defaults),
+        )
+        item.session.history = restored.history
+        item.session.compression.summary = restored.summary
+        return ChatSessions([item], item.id)
+
+    if payload.get("v") != CHAT_SCHEMA_VERSION or not isinstance(
+        payload.get("sessions"), list
+    ):
+        return None
+    items: list[NamedSession] = []
+    for entry in payload["sessions"]:
+        if not isinstance(entry, dict) or not isinstance(entry.get("data"), dict):
+            continue
+        encoded = json.dumps(entry["data"], ensure_ascii=False)
+        restored = restore(encoded, defaults, max_history)
+        if restored is None:
+            continue
+        session = Session(settings=restored.settings, defaults=defaults)
+        session.history = restored.history
+        session.compression.summary = restored.summary
+        session_id = entry.get("id")
+        name = entry.get("name")
+        items.append(
+            NamedSession(
+                id=session_id if isinstance(session_id, str) else secrets.token_hex(4),
+                name=name[:40] if isinstance(name, str) else "Сессия",
+                session=session,
+            )
+        )
+    if not items:
+        return None
+    active_id = payload.get("active_id")
+    if not isinstance(active_id, str) or not any(
+        item.id == active_id for item in items
+    ):
+        active_id = items[0].id
+    return ChatSessions(items, active_id)
 
 
 @dataclass(frozen=True)
@@ -59,7 +148,7 @@ def dump(
 ) -> str:
     """Сериализовать сессию в JSON. Картинки отбрасываются — см. docstring модуля."""
     payload: dict[str, Any] = {
-        "v": SCHEMA_VERSION,
+        "v": SESSION_SCHEMA_VERSION,
         "settings": {
             "model": settings.model,
             "system": settings.system,

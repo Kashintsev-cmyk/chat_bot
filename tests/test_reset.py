@@ -126,14 +126,19 @@ async def test_reset_reports_settings_and_history(
 
 
 @pytest.mark.asyncio
-async def test_new_keeps_settings(app_and_store: tuple[BotApp, SessionStore]) -> None:
-    """/new — только история, настройки должны выжить."""
+async def test_new_keeps_settings_and_old_history(
+    app_and_store: tuple[BotApp, SessionStore],
+) -> None:
     app, store = app_and_store
-    session = store.get(UID)
-    session.settings.verbosity = "max"
-    session.add("user", "привет", 100)
+    old = store.get(UID)
+    old.settings.verbosity = "max"
+    old.add("user", "старый вопрос", 100)
 
-    await _feed(app, "/new")
+    await _feed(app, "/new Проект")
 
-    assert session.settings.verbosity == "max"
-    assert session.history == []
+    current = store.get(UID)
+    assert current is not old
+    assert current.settings.verbosity == "max"
+    assert current.history == []
+    assert store.active_name(UID) == "Проект"
+    assert old.history[0].content == "старый вопрос"

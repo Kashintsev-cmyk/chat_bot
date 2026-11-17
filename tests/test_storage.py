@@ -201,6 +201,45 @@ async def test_storage_warns_once_on_disable(
 
 
 @pytest.mark.asyncio
+async def test_multiple_sessions_survive_restart(tmp_path: Path) -> None:
+    path = tmp_path / "sessions.db"
+    store = SessionStore(_settings(), max_history=40, storage=SessionStorage(path))
+    first = await store.ensure_loaded(22)
+    first.add("user", "первая тема", 40)
+    await store.save(22, first)
+    second = store.create(22, "Вторая тема")
+    second.add("user", "вторая тема", 40)
+    await store.save(22, second)
+
+    fresh = SessionStore(_settings(), max_history=40, storage=SessionStorage(path))
+    restored = await fresh.ensure_loaded(22)
+    assert fresh.active_name(22) == "Вторая тема"
+    assert [m.content for m in restored.history] == ["вторая тема"]
+    sessions = fresh.list_sessions(22)
+    assert len(sessions) == 2
+    assert fresh.select(22, sessions[0].id) is not None
+    assert [m.content for m in fresh.get(22).history] == ["первая тема"]
+
+
+@pytest.mark.asyncio
+async def test_legacy_single_session_payload_migrates(tmp_path: Path) -> None:
+    path = tmp_path / "sessions.db"
+    storage = SessionStorage(path)
+    legacy = dump(
+        _settings(),
+        [Message(role="user", content="сохранённая история")],
+        CompressionState(summary="сводка"),
+    )
+    await storage.save(33, legacy)
+
+    store = SessionStore(_settings(), max_history=40, storage=SessionStorage(path))
+    restored = await store.ensure_loaded(33)
+    assert store.active_name(33) == "Основная"
+    assert [m.content for m in restored.history] == ["сохранённая история"]
+    assert restored.compression.summary == "сводка"
+
+
+@pytest.mark.asyncio
 async def test_ensure_loaded_restores_session_after_restart(tmp_path: Path) -> None:
     path = tmp_path / "sessions.db"
     store = SessionStore(_settings(), max_history=40, storage=SessionStorage(path))

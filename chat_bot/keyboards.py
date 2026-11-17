@@ -55,6 +55,8 @@ CB_RESET_CONFIRM = "st:reset:yes"
 CB_HISTORY_CLEAR = "st:history:clear"
 CB_ABOUT = "st:about"  # экран «Что умею» из стартового меню
 CB_HELP = "st:help"  # справка по командам из стартового меню
+CB_SESSIONS = "st:sessions"
+CB_SESSION_SELECT = "st:session:"  # + безопасный короткий ID
 
 
 def _btn(text: str, data: str) -> InlineKeyboardButton:
@@ -116,6 +118,7 @@ def main_menu_keyboard(model: ModelInfo | None) -> InlineKeyboardMarkup:
         rows.append([_btn("📏 Max tokens", CB_TOKENS)])
     rows += [
         [_btn("🗜 Сжатие", CB_COMPRESS), _btn("📝 System prompt", CB_SYSTEM)],
+        [_btn("🗂 Сессии", CB_SESSIONS)],
         [_btn("🧹 Очистить историю", CB_HISTORY_CLEAR)],
         [_btn("♻️ Сбросить настройки", CB_RESET)],
         [_btn("✖️ Закрыть", CB_CLOSE)],
@@ -131,6 +134,7 @@ def start_menu_keyboard() -> InlineKeyboardMarkup:
     """
     rows: list[list[InlineKeyboardButton]] = [
         [_btn("🤖 Выбрать модель", CB_MODELS)],
+        [_btn("🗂 Сессии", CB_SESSIONS)],
         [_btn("⚙️ Настройки", CB_MENU), _btn("✨ Что умею", CB_ABOUT)],
         [_btn("❓ Команды", CB_HELP)],
         [_btn("✖️ Закрыть", CB_CLOSE)],
@@ -290,6 +294,21 @@ def reset_confirm_keyboard() -> InlineKeyboardMarkup:
             [_btn("⬅️ Отмена", CB_MENU)],
         ]
     )
+
+
+def sessions_keyboard(sessions: list[tuple[str, str, bool]]) -> InlineKeyboardMarkup:
+    rows = [
+        [
+            _btn(
+                ("✅ " if active else "") + name[:40],
+                f"{CB_SESSION_SELECT}{session_id}",
+            )
+        ]
+        for session_id, name, active in sessions
+    ]
+    rows.append([_btn("➕ Новая сессия", CB_SESSIONS + ":new")])
+    rows.append([_btn("✖️ Закрыть", CB_CLOSE)])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 def vision_unsupported_text(model: ModelInfo | None) -> str:
