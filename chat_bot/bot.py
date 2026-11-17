@@ -21,8 +21,15 @@ from chat_bot import keyboards as kb
 from chat_bot.compression import compress
 from chat_bot.config import Settings
 from chat_bot.formatting import to_telegram_html
+from chat_bot.images import (
+    attachment_error,
+    pick_photo_size,
+    sniff_mime,
+    to_data_url,
+)
 from chat_bot.llm import Completion, ContextLengthError, LLMClient
 from chat_bot.llm_retry import complete_with_ptl_retry
+from chat_bot.messages import Message as ChatMessage
 from chat_bot.models import MODEL_IDS, TIER_TITLES, TIERS, get_model
 from chat_bot.pricing import estimate_cost
 from chat_bot.settings import (
@@ -40,6 +47,7 @@ _TAG = re.compile(r"<[^>]+>")
 TELEGRAM_LIMIT = 4096
 ERROR_TEXT = "Не удалось получить ответ от модели. Попробуйте позже."
 DENIED_TEXT = "Доступ закрыт."
+DEFAULT_IMAGE_PROMPT = "Что на этом изображении?"
 
 
 def split_text(text: str, limit: int = TELEGRAM_LIMIT) -> list[str]:
@@ -86,7 +94,8 @@ class BotApp:
             await message.answer(
                 "Привет! Я бот с моделями Claude 5.5.\n\n"
                 "/settings — модель и параметры\n"
-                "/reset — очистить историю диалога"
+                "/reset — очистить историю диалога\n\n"
+                "Можно отправить фото — модель с vision его посмотрит."
             )
 
         @router.message(Command("settings"))
@@ -202,6 +211,10 @@ class BotApp:
         async def on_menu(callback: CallbackQuery) -> None:
             await self._on_menu(callback)
 
+        @router.message(F.photo | F.document)
+        async def on_media(message: Message) -> None:
+            await self._on_media(message)
+
         @router.message(F.text)
         async def on_text(message: Message) -> None:
             uid = _uid(message)
@@ -221,13 +234,82 @@ class BotApp:
 
     # --- диалог --------------------------------------------------------------
 
-    async def _chat(self, message: Message, session: Session, text: str) -> None:
+    async def _on_media(self, message: Message) -> None:
+        """Фото или документ-картинка: собрать data-URL и отвечать как на текст."""
+        uid = _uid(message)
+        if not self._allowed(uid) or uid is None:
+            await message.answer(DENIED_TEXT)
+            return
+        session = self.store.get(uid)
+
+        error = attachment_error(message.photo or [], message.document)
+        if error is not None:
+            await message.answer(error)
+            return
+
+        model = get_model(session.settings.model)
+        if model is None or not model.capabilities.vision:
+            # Провайдер вернул бы 400 — проверяем заранее и предлагаем выход.
+            await message.answer(
+                kb.vision_unsupported_text(model),
+                reply_markup=kb.vision_switch_keyboard(model),
+            )
+            return
+
+        before = len(session.history)
+        session.pending_input = None
+        footer = await message.answer("👁 Смотрю изображение…")
+        images = await self._load_images(message)
+        if not images:
+            await footer.edit_text(
+                "Не удалось получить изображение из Telegram. Попробуйте ещё раз."
+            )
+            return
+        await footer.delete()
+
+        caption = (message.caption or "").strip()
+        await self._chat(
+            message,
+            session,
+            caption or DEFAULT_IMAGE_PROMPT,
+            images=images,
+            history_before=before,
+        )
+
+    async def _load_images(self, message: Message) -> list[str]:
+        """Скачать вложение и превратить в data-URL. Пустой список — не вышло."""
+        target = pick_photo_size(message.photo or []) or message.document
+        if target is None:
+            return []
+        try:
+            buffer = await message.bot.download(target)  # type: ignore[union-attr]
+        except Exception:
+            logger.exception("не удалось скачать вложение из Telegram")
+            return []
+        if buffer is None:
+            return []
+        data = buffer.read()
+        mime = sniff_mime(data)
+        if mime is None:
+            logger.warning("неизвестная сигнатура файла, %d байт", len(data))
+            return []
+        return [to_data_url(data, mime)]
+
+    async def _chat(
+        self,
+        message: Message,
+        session: Session,
+        text: str,
+        images: list[str] | None = None,
+        history_before: int | None = None,
+    ) -> None:
         async with session.lock:
             s = session.settings
-            session.add("user", text, self.store.max_history)
+            session.add("user", text, self.store.max_history, images=images)
             try:
                 if s.compression_on:
                     await self._maybe_compress(session)
+                _strip_unusable_images(session.history, s.model)
                 completion, session.history = await complete_with_ptl_retry(
                     self.llm,
                     model=s.model,
@@ -241,13 +323,13 @@ class BotApp:
                 raise
             except ContextLengthError:
                 logger.exception("PTL exhausted (model=%s)", s.model)
-                session.history.pop()
+                _rollback(session, history_before)
                 await message.answer(ERROR_TEXT)
                 return
             except Exception:
                 logger.exception("LLM request failed (model=%s)", s.model)
                 # Не оставляем в истории вопрос без ответа.
-                session.history.pop()
+                _rollback(session, history_before)
                 await message.answer(ERROR_TEXT)
                 return
             session.add("assistant", completion.text, self.store.max_history)
@@ -481,6 +563,37 @@ class BotApp:
             get_model(session.settings.model),
             len(session.history),
         )
+
+
+def _strip_unusable_images(history: list[ChatMessage], model_id: str) -> None:
+    """Убрать картинки из истории, если модель их не принимает.
+
+    Провайдер отвечает 400 на любое изображение в промпте, включая старые
+    сообщения. При смене модели на text-only история должна остаться
+    читаемой, поэтому картинки заменяются пометкой.
+    """
+    model = get_model(model_id)
+    if model is not None and model.capabilities.vision:
+        return
+    for msg in history:
+        if msg.has_images:
+            note = f"[приложено изображений: {len(msg.images)}]"
+            msg.content = f"{msg.content}\n{note}".strip() if msg.content else note
+            msg.images = []
+
+
+def _rollback(session: Session, history_before: int | None) -> None:
+    """Убрать из истории сообщение, на которое не пришёл ответ.
+
+    `history_before` — длина истории ДО добавления вопроса. Она надёжнее,
+    чем pop(): после PTL-retry история может быть уже урезана, и pop() снял
+    бы не тот элемент.
+    """
+    if history_before is not None and len(session.history) > history_before:
+        del session.history[history_before:]
+        return
+    if session.history:
+        session.history.pop()
 
 
 def _long_context_threshold(session: Session) -> int:

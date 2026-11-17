@@ -13,6 +13,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from typing import Any
 
 from chat_bot.llm import ContextLengthError, LLMError
 from chat_bot.messages import Message
@@ -22,6 +23,10 @@ logger = logging.getLogger(__name__)
 MIN_TOTAL = 10  # минимум сообщений, при котором вообще имеет смысл сжимать
 MIN_OLD_SHARE = 0.2  # если старая часть меньше этой доли — сжатие не выгодно
 _TOKENS_PER_CHAR = 3  # грубая эвристика: 1 токен ≈ 3 символа (RU+EN)
+# Изображение не считается по символам: в content его нет. Замер на живом
+# RouterAI: 8x8 PNG = 30 prompt-токенов у Claude и 1507 у GPT-6 Luna Pro.
+# Берём с запасом — недооценка ломает триггер компрессии.
+_TOKENS_PER_IMAGE = 1_600
 _COMPRESS_TRIGGER_RATIO = 0.8  # триггер по токенам: 80% long_context_threshold
 PTL_MAX_RETRIES = 3
 _PTL_DROP_FRACTION = 0.2
@@ -61,12 +66,14 @@ class CompressionState:
 
 
 def estimate_tokens(messages: list[Message]) -> int:
-    """Грубая оценка токенов: len(content) / 3.
+    """Грубая оценка токенов: len(content) / 3 + картинки по _TOKENS_PER_IMAGE.
 
     Не для биллинга (там — usage из RouterAI). Для триггера компрессии:
     20-30%% погрешности компенсируются запасом _COMPRESS_TRIGGER_RATIO.
     """
-    return sum(len(m.content) for m in messages) // _TOKENS_PER_CHAR
+    chars = sum(len(m.content) for m in messages)
+    images = sum(len(m.images) for m in messages)
+    return chars // _TOKENS_PER_CHAR + images * _TOKENS_PER_IMAGE
 
 
 def should_compress(
@@ -106,7 +113,11 @@ def _transcript(messages: list[Message]) -> str:
     lines = []
     for m in messages:
         who = "Пользователь" if m.role == "user" else "Ассистент"
-        lines.append(f"{who}: {m.content}")
+        text = m.content
+        if m.has_images:
+            mark = f"[изображений: {len(m.images)}]"
+            text = f"{mark} {text}" if text else mark
+        lines.append(f"{who}: {text}")
     return "\n\n".join(lines)
 
 
@@ -187,9 +198,9 @@ def _register_failure(state: CompressionState, error: str) -> None:
 
 def build_context(
     state: CompressionState, history: list[Message], system: str
-) -> list[dict[str, str]]:
+) -> list[dict[str, Any]]:
     """Собрать сообщения для основного запроса: system + сводка + история."""
-    messages: list[dict[str, str]] = []
+    messages: list[dict[str, Any]] = []
     parts: list[str] = []
     if system:
         parts.append(system)

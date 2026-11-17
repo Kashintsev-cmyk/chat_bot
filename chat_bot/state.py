@@ -6,7 +6,7 @@ import asyncio
 from dataclasses import dataclass, field
 
 from chat_bot.compression import CompressionState
-from chat_bot.messages import Message, Role
+from chat_bot.messages import MAX_IMAGE_MESSAGES, Message, Role
 from chat_bot.settings import UserSettings
 
 
@@ -20,9 +20,27 @@ class Session:
     # Ожидаемый следующий текст от пользователя (например, system prompt).
     pending_input: str | None = None
 
-    def add(self, role: Role, content: str, max_history: int) -> None:
-        self.history.append(Message(role=role, content=content))
+    def add(
+        self,
+        role: Role,
+        content: str,
+        max_history: int,
+        images: list[str] | None = None,
+    ) -> None:
+        self.history.append(Message(role=role, content=content, images=images or []))
         self.history = trim(self.history, max_history)
+        self._forget_old_images()
+
+    def _forget_old_images(self) -> None:
+        """Оставить картинки только у последних MAX_IMAGE_MESSAGES сообщений.
+
+        base64-картинка весит мегабайты, а история — это память процесса.
+        Старые изображения модели всё равно не нужны: их смысл уже
+        зафиксирован в ответах ассистента (и в сводке компрессии).
+        """
+        with_images = [m for m in self.history if m.has_images]
+        for stale in with_images[:-MAX_IMAGE_MESSAGES]:
+            stale.images = []
 
     def reset_history(self) -> None:
         self.history.clear()

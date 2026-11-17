@@ -273,3 +273,26 @@ def reset_confirm_keyboard() -> InlineKeyboardMarkup:
             [_btn("⬅️ Отмена", CB_MENU)],
         ]
     )
+
+
+def vision_unsupported_text(model: ModelInfo | None) -> str:
+    title = model.title if model else "Текущая модель"
+    return (
+        f"👁 <b>{title}</b> не принимает изображения.\n\n"
+        "Переключитесь на модель с vision и пришлите фото снова."
+    )
+
+
+def vision_switch_keyboard(current: ModelInfo | None) -> InlineKeyboardMarkup:
+    """Кнопки переключения на vision-модель: сначала модели той же группы."""
+    items = [
+        (idx, MODELS[mid])
+        for idx, mid in enumerate(MODEL_IDS)
+        if MODELS[mid].capabilities.vision and mid != (current.id if current else None)
+    ]
+    if current is not None:
+        # sort стабильный: внутри группы порядок каталога сохраняется.
+        items.sort(key=lambda pair: pair[1].tier != current.tier)
+    return InlineKeyboardMarkup(
+        inline_keyboard=[[_btn(m.title, f"{CB_MODEL}{idx}")] for idx, m in items]
+    )
