@@ -191,7 +191,7 @@ class BotApp:
                 "/reasoning — уровень reasoning\n"
                 "/verbosity — длина ответа\n"
                 "/new — новая сессия (очистить историю)\n"
-                "/reset — сбросить настройки\n"
+                "/reset — сбросить настройки и историю\n"
                 "/help — эта справка",
                 parse_mode="HTML",
             )
@@ -204,8 +204,13 @@ class BotApp:
                 return
             session = self.store.get(uid)
             async with session.lock:
+                session.reset_settings()
                 session.reset_history()
-            await message.answer("История очищена.")
+            await message.answer(
+                "↩️ Настройки сброшены к значениям по умолчанию, история очищена.",
+                reply_markup=kb.main_menu_keyboard(get_model(session.settings.model)),
+                parse_mode="HTML",
+            )
 
         @router.callback_query(F.data.startswith("st:"))
         async def on_menu(callback: CallbackQuery) -> None:
