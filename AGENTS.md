@@ -39,7 +39,13 @@ Bootstrap нового проекта: `agent-coder scaffold --project <name>`.
 - CI: ruff check . && ruff format --check . && mypy && pytest -q
   (без знания имени пакета — mypy берёт files из pyproject.toml)
 - Перезапуск бота: `sudo systemctl restart <проект>-bot.service`
-  или `sudo botctl restart <проект>-bot` (если сервис в `SERVICES` botctl)
+  или `sudo botctl restart <проект>-bot` (если сервис в `SERVICES` botctl).
+  ⚠️ Внутри сервиса `agent-coder-bot` (где работает агент) оба варианта
+  падают: в его unit стоит `NoNewPrivileges=true`, из-за чего sudo не может
+  поднять права («The "no new privileges" flag is set»). Проверка:
+  `grep -E 'NoNewPrivs' /proc/self/status` → `1`. Рабочий обход — `pkill`
+  (см. ниже), правильное решение — запускать агента из unit'а без
+  `NoNewPrivileges` или дать ему отдельный сервис.
 - coverage source — имя пакета, не "app"
 
 ## Проверка
@@ -70,13 +76,29 @@ Bootstrap нового проекта: `agent-coder scaffold --project <name>`.
 - Перезапуск: `pkill -9 -f "python -m chat_bot"` → systemd
   (`Restart=on-failure`, `RestartSec=5`) поднимет с новым кодом.
   `systemctl is-active chat-bot` — read-only проверка, работает без sudo.
-  ⚠️ `chat-bot` **не в `SERVICES`** в `/usr/local/bin/botctl` (root-owned, у
-  `botuser` нет `sudo` на запись — только `NOPASSWD: botctl *`). Добавление
-  — задача для root: `sudo sed -i 's|^SERVICES="\(.*\)"$|SERVICES="\1 chat-bot"|' /usr/local/bin/botctl`.
-  До этого — только `pkill` для рестарта или `sudo systemctl` от root.
+  ⚠️ `sudo systemctl` / `sudo botctl` из агента **не работают**: агент живёт
+  в `agent-coder-bot.service`, где `NoNewPrivileges=true`, а `botuser` — не
+  root и в sudoers не входит. Проверка: `grep NoNewPrivs /proc/self/status`
+  → `1`. Без `pkill` рестарт делает только root снаружи.
+  ✅ `chat-bot` **есть** в `SERVICES` в `/usr/local/bin/botctl` (строка 5),
+  так что `sudo botctl restart chat-bot` работает от root / из unit'а без
+  `NoNewPrivileges`; проверка списка: `grep -n '^SERVICES' /usr/local/bin/botctl`.
+- Кэш каталога моделей: `WARNING model cache write failed ... '/home/botuser/.cache/chat_bot'`
+  при старте — ожидаемо (unit с `ProtectSystem=strict` / read-only ФС),
+  не ошибка: при каждом старте каталог тянется из API (`model catalog from API: N`).
+- Имена сессий: автоимя «Сессия N» (`state.auto_session_name`, первая —
+  «Основная», занятые номера пропускаются), правка — `/rename [имя]`,
+  `/rename` без аргумента, кнопка ✏️ в `/sessions` (`CB_SESSION_RENAME`);
+  `/cancel` отменяет ожидание ввода. Лимит `SESSION_NAME_MAX_LEN=40`,
+  чистка — `clean_session_name`. Имя — в payload сессии, при восстановлении
+  (`storage.restore_chat`) пустое заменяется автоименем.
 - Параметры моделей/сжатия — per-user (`chat_bot/settings.py`); дефолты — env
   `DEFAULT_MODEL` / `SUMMARY_MODEL` / `MAX_TOKENS` / `COMPRESSION_ON` /
   `KEEP_RECENT` / `MAX_HISTORY`.
+- `/start` здоровается по имени: `texts.start_text(model, history, user_name)`
+  берёт `message.from_user.first_name`, экранирует и подставляет
+  «Привет, <имя>!»; при пустом имени — нейтральное «Привет!». Имя приходит
+  из Telegram, в БД не хранится.
 - Стиль bash-команд и pre-commit gate — `docs/STYLE.md` + `docs/STYLE_EXAMPLES.md`.
 - `check_project_standard` — agent-tool (PLAN/ACT), не CLI и не модуль.
 

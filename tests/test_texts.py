@@ -88,6 +88,28 @@ def test_start_text_shows_current_model_and_history() -> None:
     assert "/settings" in text
 
 
+def test_start_text_greets_by_name() -> None:
+    assert "Привет, Иван!" in texts.start_text("Claude Haiku 5.5", 0, "Иван")
+
+
+def test_start_text_without_name_has_neutral_greeting() -> None:
+    for name in (None, "", "   "):
+        text = texts.start_text("Claude Haiku 5.5", 0, name)
+        assert "Привет!" in text
+        assert "Привет, !" not in text
+
+
+def test_start_text_escapes_user_name() -> None:
+    assert "&lt;b&gt;" in texts.start_text("Claude Haiku 5.5", 0, "<b>")
+
+
+def test_start_handler_passes_user_name() -> None:
+    src = _bot_source()
+    start = src[src.index("async def on_start") :]
+    start = start[: start.index("async def on_settings")]
+    assert "from_user.first_name" in start
+
+
 # ---------- стартовое меню ----------
 
 

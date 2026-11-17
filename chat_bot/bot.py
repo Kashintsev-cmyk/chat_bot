@@ -125,6 +125,7 @@ class BotApp:
                 texts.start_text(
                     model.title if model else session.settings.model,
                     len(session.history),
+                    message.from_user.first_name if message.from_user else None,
                 ),
                 reply_markup=kb.start_menu_keyboard(),
                 parse_mode="HTML",
