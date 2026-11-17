@@ -20,6 +20,11 @@ logger = logging.getLogger(__name__)
 SESSION_NAME_MAX_LEN = 40
 FIRST_SESSION_NAME = "Основная"
 
+# Результаты SessionStore.delete: бот показывает разный текст на каждый случай.
+DELETE_OK = "ok"
+DELETE_NOT_FOUND = "not_found"
+DELETE_LAST = "last"
+
 
 def clean_session_name(name: str | None) -> str:
     """Привести имя к пригодному виду: без крайних пробелов, не длиннее лимита."""
@@ -234,6 +239,39 @@ class SessionStore:
             if item.id == session_id:
                 return item.name
         return None
+
+    def count(self, chat_id: int) -> int:
+        return len(self._chat(chat_id).sessions)
+
+    def active_id(self, chat_id: int) -> str:
+        return self._chat(chat_id).active_id
+
+    def history_len(self, chat_id: int, session_id: str) -> int:
+        """Размер истории сессии — для предупреждения перед удалением."""
+        for item in self._chat(chat_id).sessions:
+            if item.id == session_id:
+                return len(item.session.history)
+        return 0
+
+    def delete(self, chat_id: int, session_id: str) -> str:
+        """Удалить сессию по id.
+
+        Последнюю не удаляем: чат остался бы без сессий, а `ChatSessions.active`
+        рассчитан хотя бы на одну. Возвращает код — вызывающий показывает
+        разный текст на «нет такой» и «последняя».
+        """
+        chat = self._chat(chat_id)
+        target = next((item for item in chat.sessions if item.id == session_id), None)
+        if target is None:
+            return DELETE_NOT_FOUND
+        if len(chat.sessions) < 2:
+            return DELETE_LAST
+        chat.sessions = [item for item in chat.sessions if item.id != session_id]
+        if chat.active_id == session_id:
+            # Активной становится первая оставшаяся — предсказуемо и без
+            # случайного «перескока» на последнюю.
+            chat.active_id = chat.sessions[0].id
+        return DELETE_OK
 
     async def ensure_loaded(self, chat_id: int) -> Session:
         """Восстановить набор сессий чата с диска при первом обращении."""

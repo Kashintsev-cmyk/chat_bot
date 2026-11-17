@@ -49,7 +49,13 @@ from chat_bot.settings import (
     SYSTEM_PROMPT_MAX_LEN,
     UserSettings,
 )
-from chat_bot.state import Session, SessionStore, clean_session_name
+from chat_bot.state import (
+    DELETE_LAST,
+    DELETE_OK,
+    Session,
+    SessionStore,
+    clean_session_name,
+)
 from chat_bot.storage import SessionStorage
 
 logger = logging.getLogger(__name__)
@@ -202,6 +208,30 @@ class BotApp:
                 return
             session.pending_input = None
             await message.answer("Отменено.")
+
+        @router.message(Command("delete"))
+        async def on_delete(message: Message) -> None:
+            """Удалить активную сессию — с подтверждением кнопкой."""
+            chat_id = self._session_key(message)
+            if chat_id is None:
+                await message.answer(DENIED_TEXT)
+                return
+            await self.store.ensure_loaded(chat_id)
+            if self.store.count(chat_id) < 2:
+                await message.answer(
+                    "Нельзя удалить последнюю сессию — это единственная история.\n"
+                    "Сначала /new, потом удаляйте эту."
+                )
+                return
+            session_id = self.store.active_id(chat_id)
+            await message.answer(
+                kb.session_delete_text(
+                    self.store.active_name(chat_id),
+                    self.store.history_len(chat_id, session_id),
+                ),
+                reply_markup=kb.session_delete_keyboard(session_id),
+                parse_mode="HTML",
+            )
 
         @router.message(Command("model"))
         async def on_model(message: Message) -> None:
@@ -625,6 +655,45 @@ class BotApp:
             await msg.edit_text(
                 kb.session_rename_text(name),
                 reply_markup=kb.session_rename_keyboard(),
+                parse_mode="HTML",
+            )
+            await callback.answer()
+        elif data.startswith(kb.CB_SESSION_DELETE_OK):
+            session_id = data[len(kb.CB_SESSION_DELETE_OK) :]
+            name = self.store.session_name(chat_id, session_id)
+            if name is None:
+                await callback.answer("Сессия не найдена.", show_alert=True)
+                return
+            result = self.store.delete(chat_id, session_id)
+            if result == DELETE_LAST:
+                await callback.answer(
+                    "Нельзя удалить последнюю сессию — это единственная история. "
+                    "Сначала создайте новую.",
+                    show_alert=True,
+                )
+                return
+            if result != DELETE_OK:
+                await callback.answer("Сессия не найдена.", show_alert=True)
+                return
+            await self.store.save(chat_id, self.store.get(chat_id))
+            await callback.answer(f"Сессия «{name}» удалена.")
+            await self._show_sessions(msg, chat_id, callback)
+        elif data.startswith(kb.CB_SESSION_DELETE):
+            session_id = data[len(kb.CB_SESSION_DELETE) :]
+            name = self.store.session_name(chat_id, session_id)
+            if name is None:
+                await callback.answer("Сессия не найдена.", show_alert=True)
+                return
+            if self.store.count(chat_id) < 2:
+                await callback.answer(
+                    "Нельзя удалить последнюю сессию — сначала создайте новую.",
+                    show_alert=True,
+                )
+                return
+            history = self.store.history_len(chat_id, session_id)
+            await msg.edit_text(
+                kb.session_delete_text(name, history),
+                reply_markup=kb.session_delete_keyboard(session_id),
                 parse_mode="HTML",
             )
             await callback.answer()
@@ -1053,6 +1122,7 @@ async def run_bot(settings: Settings) -> None:
                 BotCommand(command="new", description="🆕 Новая сессия"),
                 BotCommand(command="sessions", description="🗂 Мои сессии"),
                 BotCommand(command="rename", description="✏️ Переименовать сессию"),
+                BotCommand(command="delete", description="🗑 Удалить сессию"),
                 BotCommand(command="cancel", description="✖️ Отменить ввод"),
                 BotCommand(command="model", description="🤖 Выбрать модель"),
                 BotCommand(command="reasoning", description="💭 Уровень reasoning"),

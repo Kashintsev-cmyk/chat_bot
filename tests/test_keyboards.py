@@ -148,13 +148,21 @@ def test_settings_text_hides_verbosity_when_unsupported():
 
 
 def test_sessions_keyboard_has_rename_button():
-    """У каждой сессии — кнопка выбора и ✏️ для переименования в той же строке."""
+    """У каждой сессии — выбор, ✏️ переименование и 🗑 удаление в той же строке."""
     from chat_bot.keyboards import sessions_keyboard
 
     kb = sessions_keyboard([("abc", "Первая", True), ("def", "Вторая", False)])
     rows = kb.inline_keyboard
-    assert [btn.callback_data for btn in rows[0]] == ["st:session:abc", "st:rename:abc"]
-    assert [btn.callback_data for btn in rows[1]] == ["st:session:def", "st:rename:def"]
+    assert [btn.callback_data for btn in rows[0]] == [
+        "st:session:abc",
+        "st:rename:abc",
+        "st:del:abc",
+    ]
+    assert [btn.callback_data for btn in rows[1]] == [
+        "st:session:def",
+        "st:rename:def",
+        "st:del:def",
+    ]
     assert rows[0][0].text.startswith("✅")
 
 
@@ -181,3 +189,31 @@ def test_session_rename_text_escapes_name():
     text = session_rename_text("<b>злое</b>")
     assert "&lt;b&gt;" in text
     assert "/cancel" in text
+
+
+def test_session_delete_keyboard_has_confirm_and_cancel():
+    from chat_bot.keyboards import session_delete_keyboard
+
+    kb = session_delete_keyboard("abc")
+    callbacks = [btn.callback_data for row in kb.inline_keyboard for btn in row]
+    assert callbacks == ["st:delok:abc", "st:sessions"]
+
+
+def test_session_delete_prefixes_do_not_shadow_each_other():
+    """st:del: не должен быть префиксом st:delok: — иначе ветки _on_menu путаются.
+
+    В _on_menu проверки идут по startswith, и более общий префикс съел бы
+    подтверждение удаления, если бы оно начиналось с того же текста.
+    """
+    from chat_bot.keyboards import CB_SESSION_DELETE, CB_SESSION_DELETE_OK
+
+    assert not CB_SESSION_DELETE_OK.startswith(CB_SESSION_DELETE)
+
+
+def test_session_delete_text_shows_name_and_history_and_escapes():
+    from chat_bot.keyboards import session_delete_text
+
+    text = session_delete_text("<b>Работа</b>", 42)
+    assert "&lt;b&gt;" in text
+    assert "42" in text
+    assert "безвозвратно" in text

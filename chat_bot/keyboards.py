@@ -61,6 +61,10 @@ CB_HELP = "st:help"  # справка по командам из стартов�
 CB_SESSIONS = "st:sessions"
 CB_SESSION_SELECT = "st:session:"  # + безопасный короткий ID
 CB_SESSION_RENAME = "st:rename:"  # + безопасный короткий ID
+CB_SESSION_DELETE = "st:del:"  # + безопасный короткий ID (подтверждение)
+# Не "st:delyes:" — такой префикс начинался бы с CB_SESSION_DELETE и ветки
+# в _on_menu перепутались бы. "st:delok:" под префикс не попадает.
+CB_SESSION_DELETE_OK = "st:delok:"  # + безопасный короткий ID (удалить)
 
 
 def _btn(text: str, data: str) -> InlineKeyboardButton:
@@ -301,7 +305,7 @@ def reset_confirm_keyboard() -> InlineKeyboardMarkup:
 
 
 def sessions_keyboard(sessions: list[tuple[str, str, bool]]) -> InlineKeyboardMarkup:
-    """Список сессий: кнопка выбора + ✏️ для переименования в той же строке.
+    """Список сессий: выбор + ✏️ переименование + 🗑 удаление в той же строке.
 
     Имя не уходит в callback_data (лимит Telegram — 64 байта), там только
     короткий id, поэтому имя может быть любой длины и с любыми символами.
@@ -315,11 +319,31 @@ def sessions_keyboard(sessions: list[tuple[str, str, bool]]) -> InlineKeyboardMa
                     f"{CB_SESSION_SELECT}{session_id}",
                 ),
                 _btn("✏️", f"{CB_SESSION_RENAME}{session_id}"),
+                _btn("🗑", f"{CB_SESSION_DELETE}{session_id}"),
             ]
         )
     rows.append([_btn("➕ Новая сессия", CB_SESSIONS + ":new")])
     rows.append([_btn("✖️ Закрыть", CB_CLOSE)])
     return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def session_delete_text(name: str, history: int) -> str:
+    """Подтверждение удаления: показываем и имя, и объём теряемой истории."""
+    return (
+        "🗑 <b>Удалить сессию?</b>\n\n"
+        f"<b>{escape(name)}</b> и вся её история ({history} сообщ.) "
+        "будут удалены безвозвратно.\n\n"
+        "Настройки модели при этом не меняются."
+    )
+
+
+def session_delete_keyboard(session_id: str) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [_btn("🗑 Удалить", f"{CB_SESSION_DELETE_OK}{session_id}")],
+            [_btn("⬅️ Отмена", CB_SESSIONS)],
+        ]
+    )
 
 
 def session_rename_text(name: str) -> str:

@@ -31,6 +31,15 @@ def test_all_commands_have_handlers() -> None:
 
 def test_new_commands_present() -> None:
     src = _bot_source()
-    for cmd in ("new", "model", "reasoning", "verbosity", "help", "settings", "reset"):
+    for cmd in (
+        "new",
+        "model",
+        "reasoning",
+        "verbosity",
+        "help",
+        "settings",
+        "reset",
+        "delete",
+    ):
         assert f'Command("{cmd}")' in src, f"нет Command({cmd!r})"
         assert f'command="{cmd}"' in src, f"нет BotCommand({cmd!r})"

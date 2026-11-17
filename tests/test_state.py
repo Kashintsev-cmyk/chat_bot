@@ -5,7 +5,15 @@ from __future__ import annotations
 from chat_bot.messages import Message
 from chat_bot.models import MODEL_IDS
 from chat_bot.settings import UserSettings
-from chat_bot.state import FIRST_SESSION_NAME, SESSION_NAME_MAX_LEN, SessionStore, trim
+from chat_bot.state import (
+    DELETE_LAST,
+    DELETE_NOT_FOUND,
+    DELETE_OK,
+    FIRST_SESSION_NAME,
+    SESSION_NAME_MAX_LEN,
+    SessionStore,
+    trim,
+)
 
 
 def _defaults(model: str = MODEL_IDS[1]) -> UserSettings:
@@ -235,3 +243,59 @@ def test_rename_targets_given_session_not_active() -> None:
     assert store.session_name(1, first.id) == "Старая"
     assert store.session_name(1, second.id) == "Сессия 2"
     assert store.active_name(1) == "Сессия 2"
+
+
+def test_delete_removes_inactive_session() -> None:
+    store = SessionStore(defaults=_defaults(), max_history=10)
+    store.create(1)
+    first, second = store.list_sessions(1)
+    assert store.delete(1, first.id) == DELETE_OK
+    assert store.count(1) == 1
+    assert store.session_name(1, first.id) is None
+    assert store.active_name(1) == second.name
+
+
+def test_delete_active_switches_to_first_remaining() -> None:
+    store = SessionStore(defaults=_defaults(), max_history=10)
+    store.create(1)
+    store.create(1)
+    first, second, third = store.list_sessions(1)
+    assert store.active_name(1) == third.name
+    assert store.delete(1, third.id) == DELETE_OK
+    # Активной становится первая оставшаяся, а не случайная последняя.
+    assert store.active_name(1) == first.name
+    assert store.count(1) == 2
+
+
+def test_delete_refuses_last_session() -> None:
+    store = SessionStore(defaults=_defaults(), max_history=10)
+    only = store.list_sessions(1)[0]
+    assert store.delete(1, only.id) == DELETE_LAST
+    assert store.count(1) == 1
+
+
+def test_delete_unknown_id() -> None:
+    store = SessionStore(defaults=_defaults(), max_history=10)
+    store.create(1)
+    assert store.delete(1, "нет-такого-id") == DELETE_NOT_FOUND
+    assert store.count(1) == 2
+
+
+def test_delete_keeps_other_chats_untouched() -> None:
+    store = SessionStore(defaults=_defaults(), max_history=10)
+    store.create(1)
+    store.create(2)
+    first, _ = store.list_sessions(1)
+    assert store.delete(1, first.id) == DELETE_OK
+    assert store.count(1) == 1
+    assert store.count(2) == 2
+
+
+def test_history_len_reports_session_size() -> None:
+    store = SessionStore(defaults=_defaults(), max_history=10)
+    session = store.get(1)
+    for msg in _msgs(3):
+        session.add(msg.role, msg.content, store.max_history)
+    session_id = store.active_id(1)
+    assert store.history_len(1, session_id) == 3
+    assert store.history_len(1, "нет-такого-id") == 0

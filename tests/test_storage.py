@@ -10,7 +10,7 @@ from chat_bot.compression import CompressionState
 from chat_bot.messages import Message
 from chat_bot.models import MODEL_IDS, get_model
 from chat_bot.settings import UserSettings
-from chat_bot.state import SessionStore
+from chat_bot.state import DELETE_OK, SessionStore
 from chat_bot.storage import SCHEMA_VERSION, SessionStorage, dump, restore
 
 
@@ -219,6 +219,28 @@ async def test_multiple_sessions_survive_restart(tmp_path: Path) -> None:
     assert len(sessions) == 2
     assert fresh.select(22, sessions[0].id) is not None
     assert [m.content for m in fresh.get(22).history] == ["первая тема"]
+
+
+@pytest.mark.asyncio
+async def test_deleted_session_stays_deleted_after_restart(tmp_path: Path) -> None:
+    path = tmp_path / "sessions.db"
+    store = SessionStore(_settings(), max_history=40, storage=SessionStorage(path))
+    first = await store.ensure_loaded(44)
+    first.add("user", "удаляемая тема", 40)
+    store.create(44, "Оставить")
+    kept = store.active_id(44)
+    await store.save(44, store.get(44))
+
+    sessions = store.list_sessions(44)
+    doomed = next(s.id for s in sessions if s.id != kept)
+    assert store.delete(44, doomed) == DELETE_OK
+    await store.save(44, store.get(44))
+
+    fresh = SessionStore(_settings(), max_history=40, storage=SessionStorage(path))
+    await fresh.ensure_loaded(44)
+    names = [s.name for s in fresh.list_sessions(44)]
+    assert names == ["Оставить"]
+    assert fresh.session_name(44, doomed) is None
 
 
 @pytest.mark.asyncio
