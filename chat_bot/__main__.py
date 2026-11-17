@@ -9,6 +9,7 @@ from dotenv import load_dotenv
 
 from chat_bot.bot import run_bot
 from chat_bot.config import Settings
+from chat_bot.model_catalog import catalog
 
 
 def main() -> None:
@@ -23,6 +24,19 @@ def main() -> None:
     except ValueError as exc:
         raise SystemExit(f"Ошибка конфигурации: {exc}") from exc
     try:
+        catalog.init(settings)
+        try:
+            asyncio.run(
+                catalog.refresh(
+                    settings.routerai_base_url,
+                    settings.routerai_api_key,
+                )
+            )
+        except Exception as exc:  # noqa: BLE001 — старт важнее
+            logging.getLogger(__name__).warning(
+                "catalog refresh on startup failed: %s", exc
+            )
+
         asyncio.run(run_bot(settings))
     except (KeyboardInterrupt, SystemExit):
         print("\nОстановлено")

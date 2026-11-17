@@ -901,6 +901,22 @@ async def _sync_bot_description(bot: Bot) -> None:
         logger.warning("не удалось обновить описание бота: %s", exc)
 
 
+async def _catalog_refresh_loop(base_url: str, api_key: str, ttl_hours: int) -> None:
+    """Периодический refresh каталога моделей каждые ttl_hours."""
+    from chat_bot.model_catalog import catalog
+
+    interval = max(1, ttl_hours) * 3600
+    while True:
+        try:
+            await asyncio.sleep(interval)
+        except asyncio.CancelledError:
+            return
+        try:
+            await catalog.refresh(base_url, api_key)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("catalog refresh failed: %s", exc)
+
+
 async def run_bot(settings: Settings) -> None:
     bot = Bot(token=settings.bot_token)
     defaults = UserSettings(
@@ -929,6 +945,13 @@ async def run_bot(settings: Settings) -> None:
     app = BotApp(settings, store, llm)
     dp = Dispatcher()
     dp.include_router(app.build_router())
+    asyncio.create_task(
+        _catalog_refresh_loop(
+            settings.routerai_base_url,
+            settings.routerai_api_key,
+            settings.models_cache_ttl,
+        )
+    )
     try:
         await bot.set_my_commands(
             [
