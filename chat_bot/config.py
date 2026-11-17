@@ -41,6 +41,8 @@ class Settings:
     bot_token: str
     routerai_api_key: str
     routerai_base_url: str = DEFAULT_BASE_URL
+    # TTL дискового кэша каталога моделей, часы (как в agent-coder).
+    models_cache_ttl: int = 24
     default_model: str = DEFAULT_MODEL
     summary_model: str = DEFAULT_SUMMARY_MODEL
     # Значения по умолчанию для новой сессии (пользователь меняет их в /settings).
@@ -89,6 +91,7 @@ class Settings:
             bot_token=bot_token,
             routerai_api_key=api_key,
             routerai_base_url=source.get("ROUTERAI_BASE_URL", DEFAULT_BASE_URL).strip(),
+            models_cache_ttl=int(source.get("MODELS_CACHE_TTL", "24")),
             default_model=_parse_model(source, "DEFAULT_MODEL", DEFAULT_MODEL),
             summary_model=_parse_model(source, "SUMMARY_MODEL", DEFAULT_SUMMARY_MODEL),
             default_max_tokens=max_tokens,
