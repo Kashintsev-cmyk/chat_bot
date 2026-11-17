@@ -31,7 +31,7 @@ from chat_bot.llm import Completion, ContextLengthError, LLMClient
 from chat_bot.llm_retry import complete_with_ptl_retry
 from chat_bot.messages import Message as ChatMessage
 from chat_bot.models import MODEL_IDS, TIER_TITLES, TIERS, get_model
-from chat_bot.pricing import estimate_cost
+from chat_bot.pricing import estimate_cost, long_context_threshold
 from chat_bot.settings import (
     KEEP_RECENT_CHOICES,
     MAX_TOKENS_CHOICES,
@@ -604,8 +604,7 @@ def _rollback(session: Session, history_before: int | None) -> None:
 
 def _long_context_threshold(session: Session) -> int:
     """Порог удорожания input основной модели; 100K — если модель неизвестна."""
-    m = get_model(session.settings.model)
-    return m.capabilities.long_context_threshold if m else 100_000
+    return long_context_threshold(session.settings.model)
 
 
 def _cost_footer(model: str, completion: Completion) -> str:
