@@ -24,10 +24,19 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
-          cache: pip
 
+      # Кэш — uv'шный, а не pip'овый: зависимости ставит uv, pip в джобе не
+      # запускается, поэтому каталог ~/.cache/pip не создаётся и cache-save
+      # в setup-python падал с «Cache folder path is retrieved for pip but
+      # doesn't exist on disk».
       - name: Install uv
         uses: astral-sh/setup-uv@v3
+        with:
+          enable-cache: true
+          # uv.lock в проекте нет (зависимости фиксируются requirements*.txt),
+          # по умолчанию setup-uv ищет именно **/uv.lock — переключаем на
+          # requirements-dev.txt, иначе кэш не восстановится.
+          cache-dependency-glob: requirements-dev.txt
 
       - name: Install
         run: uv pip install --system -r requirements-dev.txt
