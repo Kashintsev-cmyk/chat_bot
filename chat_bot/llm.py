@@ -117,6 +117,7 @@ class Completion:
     input_tokens: int = 0
     output_tokens: int = 0
     reasoning_tokens: int = 0
+    cache_read_tokens: int = 0
     cost: float | None = None
 
 
@@ -141,15 +142,27 @@ def _response_error(response: Any) -> str | None:
     return str(error)
 
 
-def _read_usage(response: Any) -> tuple[int, int, int, float | None]:
-    """Токены и cost из ответа RouterAI."""
+def _read_usage(response: Any) -> tuple[int, int, int, int, float | None]:
+    """Токены и cost из ответа RouterAI.
+
+    Возвращает (input, output, reasoning, cache_read, cost).
+    cache_read — prompt_tokens_details.cached_tokens (OpenAI-совместимое).
+    """
     raw = getattr(response, "usage", None)
     if raw is None:
-        return 0, 0, 0, None
+        return 0, 0, 0, 0, None
     input_tokens = getattr(raw, "prompt_tokens", None) or 0
     output_tokens = getattr(raw, "completion_tokens", None) or 0
-    details = getattr(raw, "completion_tokens_details", None)
-    reasoning_tokens = (getattr(details, "reasoning_tokens", 0) or 0) if details else 0
+    completion_details = getattr(raw, "completion_tokens_details", None)
+    reasoning_tokens = (
+        (getattr(completion_details, "reasoning_tokens", 0) or 0)
+        if completion_details
+        else 0
+    )
+    prompt_details = getattr(raw, "prompt_tokens_details", None)
+    cache_read = (
+        (getattr(prompt_details, "cached_tokens", 0) or 0) if prompt_details else 0
+    )
     cost: float | None = None
     direct = getattr(raw, "cost", None)
     if isinstance(direct, (int, float)):
@@ -159,7 +172,13 @@ def _read_usage(response: Any) -> tuple[int, int, int, float | None]:
         val = extra.get("cost")
         if isinstance(val, (int, float)):
             cost = float(val)
-    return int(input_tokens), int(output_tokens), int(reasoning_tokens), cost
+    return (
+        int(input_tokens),
+        int(output_tokens),
+        int(reasoning_tokens),
+        int(cache_read),
+        cost,
+    )
 
 
 async def _with_retry(
@@ -259,12 +278,19 @@ class LLMClient:
         if not choices:
             raise LLMError("провайдер вернул пустой ответ без choices", retryable=False)
         content = choices[0].message.content or ""
-        input_tokens, output_tokens, reasoning_tokens, cost = _read_usage(response)
+        (
+            input_tokens,
+            output_tokens,
+            reasoning_tokens,
+            cache_read_tokens,
+            cost,
+        ) = _read_usage(response)
         return Completion(
             text=content,
             input_tokens=input_tokens,
             output_tokens=output_tokens,
             reasoning_tokens=reasoning_tokens,
+            cache_read_tokens=cache_read_tokens,
             cost=cost,
         )
 

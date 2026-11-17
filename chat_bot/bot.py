@@ -621,21 +621,32 @@ def _long_context_threshold(session: Session) -> int:
 
 
 def _cost_footer(model: str, completion: Completion) -> str:
-    """Строка со стоимостью под ответом. Пусто, если стоимость неизвестна."""
+    """Строка со стоимостью под ответом — blockquote, как render_usage в agent-coder.
+
+    Формат: <blockquote>💰 in X / out Y [· 🧠 Z] [· cache C] · N.NN₽</blockquote>.
+    Пусто, если стоимость неизвестна (ни completion.cost, ни estimate_cost).
+    """
     cost = completion.cost
     if cost is None:
         cost = estimate_cost(model, completion.input_tokens, completion.output_tokens)
     if cost is None:
         return ""
-    return (
-        f"\n\n— {completion.input_tokens} in / {completion.output_tokens} out · "
-        f"{cost:.2f} ₽"
-    )
+    parts = [f"in {completion.input_tokens}", f"out {completion.output_tokens}"]
+    if completion.reasoning_tokens > 0:
+        parts.append(f"🧠 {completion.reasoning_tokens}")
+    if completion.cache_read_tokens > 0:
+        parts.append(f"cache {completion.cache_read_tokens}")
+    return f"\n\n<blockquote>💰 {' / '.join(parts)} · {cost:.2f}₽</blockquote>"
 
 
 async def _send_answer(message: Message, answer: str, footer: str) -> None:
-    """Отправить ответ в HTML; при ошибке разметки — обычным текстом."""
-    html_text = to_telegram_html(answer) + html.escape(footer)
+    """Отправить ответ в HTML; при ошибке разметки — обычным текстом.
+
+    footer — уже HTML-безопасен (blockquote из _cost_footer, генерим сами).
+    Не эскейпим, чтобы сохранить разметку; при ошибке Telegram — fallback
+    на plain text через _strip_tags.
+    """
+    html_text = to_telegram_html(answer) + footer
     for chunk in split_text(html_text):
         try:
             await message.answer(chunk, parse_mode="HTML")
