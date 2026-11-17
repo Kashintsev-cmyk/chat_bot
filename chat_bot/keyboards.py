@@ -53,6 +53,8 @@ CB_SYSTEM_CLEAR = "st:system:clear"
 CB_RESET = "st:reset"
 CB_RESET_CONFIRM = "st:reset:yes"
 CB_HISTORY_CLEAR = "st:history:clear"
+CB_ABOUT = "st:about"  # экран «Что умею» из стартового меню
+CB_HELP = "st:help"  # справка по командам из стартового меню
 
 
 def _btn(text: str, data: str) -> InlineKeyboardButton:
@@ -116,6 +118,21 @@ def main_menu_keyboard(model: ModelInfo | None) -> InlineKeyboardMarkup:
         [_btn("🗜 Сжатие", CB_COMPRESS), _btn("📝 System prompt", CB_SYSTEM)],
         [_btn("🧹 Очистить историю", CB_HISTORY_CLEAR)],
         [_btn("♻️ Сбросить настройки", CB_RESET)],
+        [_btn("✖️ Закрыть", CB_CLOSE)],
+    ]
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def start_menu_keyboard() -> InlineKeyboardMarkup:
+    """Стартовое меню под /start: что есть в боте, без простыни текста.
+
+    Порядок строк — по частоте: модель выбирают чаще всего, справку листают
+    реже. Кнопка «Закрыть» убирает меню, чтобы не мешать диалогу.
+    """
+    rows: list[list[InlineKeyboardButton]] = [
+        [_btn("🤖 Выбрать модель", CB_MODELS)],
+        [_btn("⚙️ Настройки", CB_MENU), _btn("✨ Что умею", CB_ABOUT)],
+        [_btn("❓ Команды", CB_HELP)],
         [_btn("✖️ Закрыть", CB_CLOSE)],
     ]
     return InlineKeyboardMarkup(inline_keyboard=rows)

@@ -7,7 +7,9 @@ capability-реестр — `chat_bot/models.py`).
 
 ## Возможности
 
-- `/start` — приветствие и подсказка
+- `/start` — приветствие с текущей моделью и размером истории + стартовое меню
+  (`Выбрать модель`, `Настройки`, `Что умею`, `Команды`, `Закрыть`)
+- `/help` — все команды одной справкой (текст общий с `/start`-меню)
 - `/settings` — меню настроек (кнопками):
   - модель — из capability-реестра, по tier'ам (fast / balanced / premium);
   - reasoning effort — уровень рассуждений (`low`, `medium`, `high`, `xhigh`, `max`;
@@ -36,6 +38,32 @@ capability-реестр — `chat_bot/models.py`).
 - Жёсткий потолок истории `MAX_HISTORY` сообщений: сверх него старое отбрасывается
 - Длинные ответы делятся на части по лимиту Telegram (4096 символов)
 - Ограничение доступа по `ALLOWED_USER_IDS`
+
+## Описание бота и стартовое меню
+
+Тексты, которые пользователь видит до первого запроса, лежат в одном месте —
+`chat_bot/texts.py`. Там же — лимиты Bot API (`SHORT_DESCRIPTION_LIMIT=120`,
+`DESCRIPTION_LIMIT=512`), которые проверяются тестами: при превышении Telegram
+отвечает 400 и описание молча не обновляется.
+
+`SHORT_DESCRIPTION` и `DESCRIPTION` бот выставляет сам при старте
+(`set_my_short_description` / `set_my_description` в `_sync_bot_description`),
+поэтому карточка бота не расходится с кодом и не правится руками в @BotFather.
+Ошибка Telegram на этом шаге только логируется — polling из-за косметики
+не падает.
+
+Стартовое меню (`start_menu_keyboard()`) — 5 кнопок:
+
+| Кнопка | Что делает |
+|---|---|
+| 🤖 Выбрать модель | `CB_MODELS` — существующее tier-подменю моделей |
+| ⚙️ Настройки | `CB_MENU` — экран `/settings` |
+| ✨ Что умею | `CB_ABOUT` — возможности и список моделей из реестра |
+| ❓ Команды | `CB_HELP` — тот же текст, что `/help` |
+| ✖️ Закрыть | удаляет меню, чтобы не мешать диалогу |
+
+Список моделей в «Что умею» собирается из `chat_bot/models.py`, а не
+хардкодится — после обновления каталога RouterAI описание обновится само.
 
 ## Футер ответа
 
@@ -125,7 +153,7 @@ capability-реестр — `chat_bot/models.py`).
       formatting.py   # разбиение длинных ответов под лимит Telegram
       images.py       # загрузка и подготовка картинок под vision-модели
       documents.py    # проверка документных вложений и RouterAI file parts
-      keyboards.py    # меню /settings, tier-подменю
+      keyboards.py    # меню /settings, tier-подменю моделей, стартовое меню
       llm.py          # build_request_kwargs, клиент поверх AsyncOpenAI (RouterAI)
       llm_retry.py    # complete_with_ptl_retry: drop 20% истории при PTL
       messages.py     # Message (вынесен для разрыва циклического импорта)
@@ -134,6 +162,7 @@ capability-реестр — `chat_bot/models.py`).
       settings.py     # UserSettings: модель, system, reasoning, verbosity, max_tokens, сжатие
       state.py        # Session и SessionStore: история, lock на пользователя
       storage.py      # SQLite-персист сессий + graceful-деградация до памяти
+      texts.py        # описание бота, /start, /help, «Что умею» + лимиты Bot API
     tests/            # pytest (asyncio_mode=auto)
     deploy/           # systemd-юнит (chat-bot.service)
     main.py           # альтернативный entry point

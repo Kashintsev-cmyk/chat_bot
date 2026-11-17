@@ -9,7 +9,7 @@ import re
 from pathlib import Path, PurePosixPath
 
 from aiogram import Bot, Dispatcher, F, Router
-from aiogram.exceptions import TelegramBadRequest
+from aiogram.exceptions import TelegramAPIError, TelegramBadRequest
 from aiogram.filters import Command, CommandStart
 from aiogram.types import (
     BotCommand,
@@ -19,6 +19,7 @@ from aiogram.types import (
 )
 
 from chat_bot import keyboards as kb
+from chat_bot import texts
 from chat_bot.compression import compress
 from chat_bot.config import Settings
 from chat_bot.documents import (
@@ -112,14 +113,19 @@ class BotApp:
     def _register(self, router: Router) -> None:
         @router.message(CommandStart())
         async def on_start(message: Message) -> None:
-            if not self._allowed(_uid(message)):
+            chat_id = self._session_key(message)
+            if chat_id is None:
                 await message.answer(DENIED_TEXT)
                 return
+            session = await self.store.ensure_loaded(chat_id)
+            model = get_model(session.settings.model)
             await message.answer(
-                "Привет! Я бот с моделями Claude 5.5.\n\n"
-                "/settings — модель и параметры\n"
-                "/reset — очистить историю диалога\n\n"
-                "Можно отправить фото — модель с vision его посмотрит."
+                texts.start_text(
+                    model.title if model else session.settings.model,
+                    len(session.history),
+                ),
+                reply_markup=kb.start_menu_keyboard(),
+                parse_mode="HTML",
             )
 
         @router.message(Command("settings"))
@@ -208,15 +214,8 @@ class BotApp:
                 await message.answer(DENIED_TEXT)
                 return
             await message.answer(
-                "🤖 <b>chat_bot — команды</b>\n\n"
-                "/start — приветствие\n"
-                "/settings — настройки\n"
-                "/model — выбор модели\n"
-                "/reasoning — уровень reasoning\n"
-                "/verbosity — длина ответа\n"
-                "/new — новая сессия (очистить историю)\n"
-                "/reset — сбросить настройки и историю\n"
-                "/help — эта справка",
+                texts.HELP_TEXT,
+                reply_markup=kb.start_menu_keyboard(),
                 parse_mode="HTML",
             )
 
@@ -544,6 +543,10 @@ class BotApp:
         elif data == kb.CB_CLOSE:
             await msg.delete()
             await callback.answer()
+        elif data == kb.CB_ABOUT:
+            await show(texts.about_text(), kb.start_menu_keyboard())
+        elif data == kb.CB_HELP:
+            await show(texts.HELP_TEXT, kb.start_menu_keyboard())
         elif data == kb.CB_MODELS:
             current = get_model(s.model)
             await show(kb.models_text(current), kb.models_keyboard(s.model))
@@ -816,6 +819,21 @@ def _chat_id(message: Message) -> int | None:
     return chat.id if chat is not None else None
 
 
+async def _sync_bot_description(bot: Bot) -> None:
+    """Выставить в BotFather-карточке то же описание, что и в коде.
+
+    Не критично для работы бота: если Telegram ответит ошибкой (лимит,
+    сеть, права), логируем и продолжаем polling — иначе бот не поднимется
+    из-за косметики.
+    """
+    try:
+        await bot.set_my_description(description=texts.DESCRIPTION)
+        await bot.set_my_short_description(short_description=texts.SHORT_DESCRIPTION)
+        logger.info("описание бота обновлено через Bot API")
+    except TelegramAPIError as exc:
+        logger.warning("не удалось обновить описание бота: %s", exc)
+
+
 async def run_bot(settings: Settings) -> None:
     bot = Bot(token=settings.bot_token)
     defaults = UserSettings(
@@ -857,6 +875,7 @@ async def run_bot(settings: Settings) -> None:
                 BotCommand(command="help", description="❓ Помощь"),
             ]
         )
+        await _sync_bot_description(bot)
         await dp.start_polling(bot)
     finally:
         await llm.close()
