@@ -5,7 +5,7 @@ from __future__ import annotations
 from chat_bot.messages import Message
 from chat_bot.models import MODEL_IDS
 from chat_bot.settings import UserSettings
-from chat_bot.state import SessionStore, trim
+from chat_bot.state import FIRST_SESSION_NAME, SESSION_NAME_MAX_LEN, SessionStore, trim
 
 
 def _defaults(model: str = MODEL_IDS[1]) -> UserSettings:
@@ -171,3 +171,67 @@ def test_storage_migration_idempotent(tmp_path) -> None:
     assert db_path.exists()
     # Второй раз — не должно упасть
     assert SessionStorage(db_path).prepare()
+
+
+# ---------- имена сессий ----------
+
+
+def test_first_session_named_by_constant() -> None:
+    store = SessionStore(defaults=_defaults(), max_history=10)
+    assert store.active_name(1) == FIRST_SESSION_NAME
+
+
+def test_new_sessions_get_numbered_names() -> None:
+    """Автоимя — «Сессия N» от числа сессий, а не безликое «Новая сессия»."""
+    store = SessionStore(defaults=_defaults(), max_history=10)
+    names = [store.active_name(1)]
+    for _ in range(3):
+        store.create(1)
+        names.append(store.active_name(1))
+    assert names == [FIRST_SESSION_NAME, "Сессия 2", "Сессия 3", "Сессия 4"]
+
+
+def test_auto_name_skips_taken_numbers() -> None:
+    """Ручное имя «Сессия 3» не должно приводить к дублю автоимени."""
+    store = SessionStore(defaults=_defaults(), max_history=10)
+    store.create(1, "Сессия 3")
+    store.create(1)
+    assert store.active_name(1) == "Сессия 4"
+    names = [item.name for item in store.list_sessions(1)]
+    assert len(names) == len(set(names))
+
+
+def test_explicit_name_wins_over_auto() -> None:
+    store = SessionStore(defaults=_defaults(), max_history=10)
+    store.create(1, "  Работа  ")
+    assert store.active_name(1) == "Работа"
+
+
+def test_rename_updates_name() -> None:
+    store = SessionStore(defaults=_defaults(), max_history=10)
+    assert store.rename_active(1, "Новая тема") is True
+    assert store.active_name(1) == "Новая тема"
+
+
+def test_rename_rejects_empty_and_unknown() -> None:
+    store = SessionStore(defaults=_defaults(), max_history=10)
+    assert store.rename_active(1, "   ") is False
+    assert store.rename(1, "нет-такого-id", "имя") is False
+    assert store.active_name(1) == FIRST_SESSION_NAME
+
+
+def test_rename_trims_and_limits_length() -> None:
+    store = SessionStore(defaults=_defaults(), max_history=10)
+    long_name = "  " + "я" * 100 + "  "
+    assert store.rename_active(1, long_name) is True
+    assert store.active_name(1) == "я" * SESSION_NAME_MAX_LEN
+
+
+def test_rename_targets_given_session_not_active() -> None:
+    store = SessionStore(defaults=_defaults(), max_history=10)
+    store.create(1)
+    first, second = store.list_sessions(1)
+    assert store.rename(1, first.id, "Старая") is True
+    assert store.session_name(1, first.id) == "Старая"
+    assert store.session_name(1, second.id) == "Сессия 2"
+    assert store.active_name(1) == "Сессия 2"

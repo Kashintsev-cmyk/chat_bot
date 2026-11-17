@@ -78,7 +78,14 @@ def restore_chat(
     raw: str, defaults: UserSettings, max_history: int
 ) -> ChatSessions | None:
     """Восстановить v3-набор или преобразовать прежний payload одной сессии."""
-    from chat_bot.state import ChatSessions, NamedSession, Session
+    from chat_bot.state import (
+        FIRST_SESSION_NAME,
+        ChatSessions,
+        NamedSession,
+        Session,
+        auto_session_name,
+        clean_session_name,
+    )
 
     try:
         payload = json.loads(raw)
@@ -93,7 +100,7 @@ def restore_chat(
             return None
         item = NamedSession(
             id="legacy",
-            name="Основная",
+            name=FIRST_SESSION_NAME,
             session=Session(settings=restored.settings, defaults=defaults),
         )
         item.session.history = restored.history
@@ -120,7 +127,8 @@ def restore_chat(
         items.append(
             NamedSession(
                 id=session_id if isinstance(session_id, str) else secrets.token_hex(4),
-                name=name[:40] if isinstance(name, str) else "Сессия",
+                name=clean_session_name(name if isinstance(name, str) else None)
+                or auto_session_name(items),
                 session=session,
             )
         )

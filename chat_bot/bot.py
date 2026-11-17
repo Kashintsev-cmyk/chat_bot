@@ -49,7 +49,7 @@ from chat_bot.settings import (
     SYSTEM_PROMPT_MAX_LEN,
     UserSettings,
 )
-from chat_bot.state import Session, SessionStore
+from chat_bot.state import Session, SessionStore, clean_session_name
 from chat_bot.storage import SessionStorage
 
 logger = logging.getLogger(__name__)
@@ -60,6 +60,8 @@ TELEGRAM_LIMIT = 4096
 ERROR_TEXT = "Не удалось получить ответ от модели. Попробуйте позже."
 DENIED_TEXT = "Доступ закрыт."
 DEFAULT_IMAGE_PROMPT = "Что на этом изображении?"
+# Значение session.pending_input, пока бот ждёт новое имя сессии.
+PENDING_SESSION_NAME = "session_name"
 
 
 def split_text(text: str, limit: int = TELEGRAM_LIMIT) -> list[str]:
@@ -166,6 +168,40 @@ class BotApp:
             await self.store.ensure_loaded(chat_id)
             await self._show_sessions(message, chat_id)
 
+        @router.message(Command("rename"))
+        async def on_rename(message: Message) -> None:
+            """Переименовать активную сессию: /rename [новое имя]."""
+            chat_id = self._session_key(message)
+            if chat_id is None:
+                await message.answer(DENIED_TEXT)
+                return
+            await self.store.ensure_loaded(chat_id)
+            name = (message.text or "").partition(" ")[2].strip()
+            if name:
+                await self._apply_rename(message, chat_id, None, name)
+                return
+            # Без аргумента — спрашиваем имя и ждём следующим сообщением.
+            session = self.store.get(chat_id)
+            session.pending_input = PENDING_SESSION_NAME
+            await message.answer(
+                kb.session_rename_text(self.store.active_name(chat_id)),
+                parse_mode="HTML",
+            )
+
+        @router.message(Command("cancel"))
+        async def on_cancel(message: Message) -> None:
+            """Сбросить ожидание ввода (например, переименование сессии)."""
+            chat_id = self._session_key(message)
+            if chat_id is None:
+                await message.answer(DENIED_TEXT)
+                return
+            session = await self.store.ensure_loaded(chat_id)
+            if session.pending_input is None:
+                await message.answer("Нечего отменять.")
+                return
+            session.pending_input = None
+            await message.answer("Отменено.")
+
         @router.message(Command("model"))
         async def on_model(message: Message) -> None:
             chat_id = self._session_key(message)
@@ -266,6 +302,14 @@ class BotApp:
             if session.pending_input == "system":
                 session.pending_input = None
                 await self._save_system(message, session, text)
+                return
+
+            # Ожидаем новое имя сессии (кнопка ✏️ или /rename без аргумента).
+            if session.pending_input == PENDING_SESSION_NAME:
+                session.pending_input = None
+                target = session.pending_session_id
+                session.pending_session_id = None
+                await self._apply_rename(message, chat_id, target, text)
                 return
 
             await self._chat(message, session, text)
@@ -569,6 +613,20 @@ class BotApp:
                 parse_mode="HTML",
             )
             await callback.answer()
+        elif data.startswith(kb.CB_SESSION_RENAME):
+            session_id = data[len(kb.CB_SESSION_RENAME) :]
+            name = self.store.session_name(chat_id, session_id)
+            if name is None:
+                await callback.answer("Сессия не найдена.", show_alert=True)
+                return
+            session.pending_input = PENDING_SESSION_NAME
+            session.pending_session_id = session_id
+            await msg.edit_text(
+                kb.session_rename_text(name),
+                reply_markup=kb.session_rename_keyboard(),
+                parse_mode="HTML",
+            )
+            await callback.answer()
         elif data == kb.CB_MENU:
             session.pending_input = None
             await show(
@@ -768,6 +826,40 @@ class BotApp:
                 parse_mode="HTML",
             )
 
+    async def _apply_rename(
+        self,
+        message: Message,
+        chat_id: int,
+        session_id: str | None,
+        name: str,
+    ) -> None:
+        """Переименовать сессию (None — активную) и подтвердить это в чате."""
+        clean = clean_session_name(name)
+        if not clean:
+            await message.answer(
+                "Имя не может быть пустым. Отправьте название ещё раз "
+                "или /cancel для отмены."
+            )
+            session = self.store.get(chat_id)
+            session.pending_input = PENDING_SESSION_NAME
+            session.pending_session_id = session_id
+            return
+        if session_id is None:
+            renamed = self.store.rename_active(chat_id, clean)
+        else:
+            renamed = self.store.rename(chat_id, session_id, clean)
+        if not renamed:
+            await message.answer("Сессия не найдена — возможно, она уже удалена.")
+            return
+        await self.store.save(chat_id, self.store.get(chat_id))
+        await message.answer(
+            f"✏️ Сессия переименована: <b>{html.escape(clean)}</b>.",
+            reply_markup=kb.main_menu_keyboard(
+                get_model(self.store.get(chat_id).settings.model)
+            ),
+            parse_mode="HTML",
+        )
+
     async def _save_system(self, message: Message, session: Session, text: str) -> None:
         if len(text) > SYSTEM_PROMPT_MAX_LEN:
             await message.answer(
@@ -959,6 +1051,8 @@ async def run_bot(settings: Settings) -> None:
                 BotCommand(command="settings", description="⚙️ Настройки"),
                 BotCommand(command="new", description="🆕 Новая сессия"),
                 BotCommand(command="sessions", description="🗂 Мои сессии"),
+                BotCommand(command="rename", description="✏️ Переименовать сессию"),
+                BotCommand(command="cancel", description="✖️ Отменить ввод"),
                 BotCommand(command="model", description="🤖 Выбрать модель"),
                 BotCommand(command="reasoning", description="💭 Уровень reasoning"),
                 BotCommand(command="verbosity", description="📏 Длина ответа"),

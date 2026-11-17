@@ -14,6 +14,30 @@ from chat_bot.storage import SessionStorage, dump_chat, restore_chat
 
 logger = logging.getLogger(__name__)
 
+# Имя сессии видно только на кнопке в списке — 40 символов хватает с запасом,
+# а в callback_data имя не попадает (там короткий id), поэтому лимит не связан
+# с 64-байтным ограничением Telegram.
+SESSION_NAME_MAX_LEN = 40
+FIRST_SESSION_NAME = "Основная"
+
+
+def clean_session_name(name: str | None) -> str:
+    """Привести имя к пригодному виду: без крайних пробелов, не длиннее лимита."""
+    return (name or "").strip()[:SESSION_NAME_MAX_LEN].strip()
+
+
+def auto_session_name(sessions: list[NamedSession]) -> str:
+    """Следующее свободное имя вида «Сессия N» — по количеству уже созданных.
+
+    Проверка на занятость нужна потому, что пользователь может переименовать
+    сессию в «Сессия 3» вручную, и тогда нумерация по len() дала бы дубль.
+    """
+    used = {item.name for item in sessions}
+    number = len(sessions) + 1
+    while f"Сессия {number}" in used:
+        number += 1
+    return f"Сессия {number}"
+
 
 @dataclass
 class Session:
@@ -24,6 +48,8 @@ class Session:
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     # Ожидаемый следующий текст от пользователя (например, system prompt).
     pending_input: str | None = None
+    # Какую сессию переименовываем, пока ждём ввод имени (None — активную).
+    pending_session_id: str | None = None
 
     def add(
         self,
@@ -149,7 +175,7 @@ class SessionStore:
         if chat_id not in self._chats:
             session = self._new_session()
             item = NamedSession(
-                id=secrets.token_hex(4), name="Основная", session=session
+                id=secrets.token_hex(4), name=FIRST_SESSION_NAME, session=session
             )
             self._chats[chat_id] = ChatSessions([item], item.id)
         return self._chats[chat_id]
@@ -165,7 +191,7 @@ class SessionStore:
         settings = self.get(chat_id).settings
         item = NamedSession(
             id=secrets.token_hex(4),
-            name=(name or "Новая сессия").strip()[:40] or "Новая сессия",
+            name=clean_session_name(name) or auto_session_name(chat.sessions),
             session=self._new_session(replace(settings)),
         )
         chat.sessions.append(item)
@@ -183,6 +209,31 @@ class SessionStore:
     def active_name(self, chat_id: int) -> str:
         chat = self._chat(chat_id)
         return next(item.name for item in chat.sessions if item.id == chat.active_id)
+
+    def rename(self, chat_id: int, session_id: str, name: str) -> bool:
+        """Переименовать сессию. Пустое имя — отказ (иначе кнопка станет невидимой).
+
+        Возвращает False, если сессии с таким id нет: вызывающий показывает
+        алерт, а не молча меняет не то.
+        """
+        new_name = clean_session_name(name)
+        if not new_name:
+            return False
+        for item in self._chat(chat_id).sessions:
+            if item.id == session_id:
+                item.name = new_name
+                return True
+        return False
+
+    def rename_active(self, chat_id: int, name: str) -> bool:
+        return self.rename(chat_id, self._chat(chat_id).active_id, name)
+
+    def session_name(self, chat_id: int, session_id: str) -> str | None:
+        """Имя сессии по id — для экрана переименования и проверок."""
+        for item in self._chat(chat_id).sessions:
+            if item.id == session_id:
+                return item.name
+        return None
 
     async def ensure_loaded(self, chat_id: int) -> Session:
         """Восстановить набор сессий чата с диска при первом обращении."""

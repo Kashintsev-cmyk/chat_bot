@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from html import escape
+
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from chat_bot.models import (
@@ -12,6 +14,7 @@ from chat_bot.models import (
     ModelInfo,
 )
 from chat_bot.settings import KEEP_RECENT_CHOICES, MAX_TOKENS_CHOICES, UserSettings
+from chat_bot.state import SESSION_NAME_MAX_LEN
 
 REASONING_LABELS: dict[str, str] = {
     "low": "🟢 low — быстро",
@@ -57,6 +60,7 @@ CB_ABOUT = "st:about"  # экран «Что умею» из стартовог�
 CB_HELP = "st:help"  # справка по командам из стартового меню
 CB_SESSIONS = "st:sessions"
 CB_SESSION_SELECT = "st:session:"  # + безопасный короткий ID
+CB_SESSION_RENAME = "st:rename:"  # + безопасный короткий ID
 
 
 def _btn(text: str, data: str) -> InlineKeyboardButton:
@@ -297,18 +301,38 @@ def reset_confirm_keyboard() -> InlineKeyboardMarkup:
 
 
 def sessions_keyboard(sessions: list[tuple[str, str, bool]]) -> InlineKeyboardMarkup:
-    rows = [
-        [
-            _btn(
-                ("✅ " if active else "") + name[:40],
-                f"{CB_SESSION_SELECT}{session_id}",
-            )
-        ]
-        for session_id, name, active in sessions
-    ]
+    """Список сессий: кнопка выбора + ✏️ для переименования в той же строке.
+
+    Имя не уходит в callback_data (лимит Telegram — 64 байта), там только
+    короткий id, поэтому имя может быть любой длины и с любыми символами.
+    """
+    rows: list[list[InlineKeyboardButton]] = []
+    for session_id, name, active in sessions:
+        rows.append(
+            [
+                _btn(
+                    ("✅ " if active else "") + name[:40],
+                    f"{CB_SESSION_SELECT}{session_id}",
+                ),
+                _btn("✏️", f"{CB_SESSION_RENAME}{session_id}"),
+            ]
+        )
     rows.append([_btn("➕ Новая сессия", CB_SESSIONS + ":new")])
     rows.append([_btn("✖️ Закрыть", CB_CLOSE)])
     return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def session_rename_text(name: str) -> str:
+    return (
+        "✏️ <b>Переименование сессии</b>\n\n"
+        f"Текущее имя: <b>{escape(name)}</b>\n"
+        f"Отправьте новое название одним сообщением (до {SESSION_NAME_MAX_LEN} "
+        "символов). /cancel — отменить."
+    )
+
+
+def session_rename_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[[_btn("⬅️ Отмена", CB_SESSIONS)]])
 
 
 def vision_unsupported_text(model: ModelInfo | None) -> str:

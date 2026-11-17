@@ -274,6 +274,20 @@ async def test_ensure_loaded_fresh_user_gets_defaults(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
+async def test_renamed_session_survives_restart(tmp_path: Path) -> None:
+    """Имя хранится в payload v3 — переименование не теряется при рестарте."""
+    path = tmp_path / "sessions.db"
+    store = SessionStore(_settings(), max_history=40, storage=SessionStorage(path))
+    session = await store.ensure_loaded(77)
+    store.rename_active(77, "Проект X")
+    await store.save(77, session)
+
+    fresh = SessionStore(_settings(), max_history=40, storage=SessionStorage(path))
+    await fresh.ensure_loaded(77)
+    assert fresh.active_name(77) == "Проект X"
+
+
+@pytest.mark.asyncio
 async def test_ensure_loaded_reads_disk_only_once(tmp_path: Path) -> None:
     path = tmp_path / "sessions.db"
     store = SessionStore(_settings(), max_history=40, storage=SessionStorage(path))

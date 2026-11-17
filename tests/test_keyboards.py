@@ -142,3 +142,42 @@ def test_settings_text_hides_verbosity_when_unsupported():
     s = UserSettings(model=m.id, verbosity="")
     text = settings_text(s, m_no, history=0)
     assert "Verbosity" not in text
+
+
+# ---------- клавиатура сессий ----------
+
+
+def test_sessions_keyboard_has_rename_button():
+    """У каждой сессии — кнопка выбора и ✏️ для переименования в той же строке."""
+    from chat_bot.keyboards import sessions_keyboard
+
+    kb = sessions_keyboard([("abc", "Первая", True), ("def", "Вторая", False)])
+    rows = kb.inline_keyboard
+    assert [btn.callback_data for btn in rows[0]] == ["st:session:abc", "st:rename:abc"]
+    assert [btn.callback_data for btn in rows[1]] == ["st:session:def", "st:rename:def"]
+    assert rows[0][0].text.startswith("✅")
+
+
+def test_sessions_keyboard_has_new_and_close():
+    from chat_bot.keyboards import sessions_keyboard
+
+    kb = sessions_keyboard([("abc", "Тема", False)])
+    callbacks = [btn.callback_data for row in kb.inline_keyboard for btn in row]
+    assert "st:sessions:new" in callbacks
+    assert "st:close" in callbacks
+
+
+def test_sessions_keyboard_long_name_fits_button():
+    """Имя обрезается до 40 символов, чтобы кнопка не разъехалась."""
+    from chat_bot.keyboards import sessions_keyboard
+
+    kb = sessions_keyboard([("abc", "я" * 100, False)])
+    assert len(kb.inline_keyboard[0][0].text) == 40
+
+
+def test_session_rename_text_escapes_name():
+    from chat_bot.keyboards import session_rename_text
+
+    text = session_rename_text("<b>злое</b>")
+    assert "&lt;b&gt;" in text
+    assert "/cancel" in text
