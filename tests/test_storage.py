@@ -163,6 +163,28 @@ async def test_storage_disables_itself_on_bad_path(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
+async def test_storage_prepare_creates_file(tmp_path: Path) -> None:
+    path = tmp_path / "nested" / "dir" / "sessions.db"
+    storage = SessionStorage(path)
+    assert storage.prepare() is True
+    assert path.exists()
+    assert storage.enabled is True
+
+
+def test_storage_prepare_reports_unwritable_path(tmp_path: Path) -> None:
+    """Как /var/lib/chat-bot без StateDirectory: писать некуда, персист выключен."""
+    blocker = tmp_path / "not-a-dir"
+    blocker.write_text("x")
+    storage = SessionStorage(blocker / "sessions.db")
+    assert storage.prepare() is False
+    assert storage.enabled is False
+
+
+def test_storage_prepare_without_path() -> None:
+    assert SessionStorage(None).prepare() is False
+
+
+@pytest.mark.asyncio
 async def test_storage_warns_once_on_disable(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:

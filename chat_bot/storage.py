@@ -193,6 +193,22 @@ class SessionStorage:
         conn.commit()
         return conn
 
+    def prepare(self) -> bool:
+        """Проверить, что писать есть куда, ещё до первого хода пользователя.
+
+        Ленивая проверка (при первом `save`) выглядит хуже: warning прилетал бы
+        посреди диалога, а лог старта врал бы про включённый персист. Здесь та же
+        деградация, только сразу и один раз.
+        """
+        if not self._enabled:
+            return False
+        try:
+            self._connect().close()
+        except (sqlite3.Error, OSError) as exc:
+            self._disable(exc)
+            return False
+        return True
+
     def _load_sync(self, user_id: int) -> str | None:
         conn = self._connect()
         try:

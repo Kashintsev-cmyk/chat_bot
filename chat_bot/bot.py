@@ -662,8 +662,8 @@ async def run_bot(settings: Settings) -> None:
         keep_recent=settings.default_keep_recent,
     )
     storage = SessionStorage(Path(settings.session_db) if settings.session_db else None)
-    if storage.enabled:
-        logger.info("persist сессий: %s", storage.path)
+    if storage.prepare():
+        logger.info("persist сессий включён: %s", storage.path)
     else:
         logger.warning(
             "persist сессий выключен (SESSION_DB=%r) — история живёт только в памяти",
