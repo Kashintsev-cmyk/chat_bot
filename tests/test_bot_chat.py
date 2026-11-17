@@ -33,13 +33,15 @@ class RecordingLLM:
 
 
 class FakeMessage:
-    def __init__(self, *, user_id: int = UID) -> None:
+    def __init__(self, *, user_id: int = UID, chat_id: int | None = None) -> None:
         self.text = "привет"
         self.caption = None
         self.photo: list[Any] = []
         self.document = None
         self.bot = SimpleNamespace()
         self.from_user = SimpleNamespace(id=user_id)
+        # В личке chat_id совпадает с user_id — так и по умолчанию.
+        self.chat = SimpleNamespace(id=user_id if chat_id is None else chat_id)
         self.answers: list[str] = []
 
     async def answer(self, text: str, **kwargs: Any) -> FakeMessage:

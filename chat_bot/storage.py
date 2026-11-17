@@ -34,11 +34,11 @@ from chat_bot.settings import UserSettings
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 _CREATE_TABLE = """
 CREATE TABLE IF NOT EXISTS sessions (
-    user_id    INTEGER PRIMARY KEY,
+    chat_id    INTEGER PRIMARY KEY,
     updated_at TEXT NOT NULL,
     payload    TEXT NOT NULL
 )
@@ -190,8 +190,24 @@ class SessionStorage:
         self._path.parent.mkdir(parents=True, exist_ok=True)
         conn = sqlite3.connect(self._path, timeout=5)
         conn.execute(_CREATE_TABLE)
+        self._migrate_schema(conn)
         conn.commit()
         return conn
+
+    @staticmethod
+    def _migrate_schema(conn: sqlite3.Connection) -> None:
+        """v1 (user_id) → v2 (chat_id). Идемпотентна (повторный вызов — no-op).
+
+        Миграция существующих данных: личка = chat_id == user_id, поэтому
+        переименование колонки достаточно. В группах раньше сессии были
+        привязаны к user_id автора — после миграции каждый «автор» получит
+        chat_id, равный user_id; это фантомные записи, которые никогда не
+        прочитаются (в группе chat_id != user_id), но и не мешают.
+        """
+        cols = {row[1] for row in conn.execute("PRAGMA table_info(sessions)")}
+        if "user_id" in cols and "chat_id" not in cols:
+            conn.execute("ALTER TABLE sessions RENAME COLUMN user_id TO chat_id")
+            logger.info("миграция схемы sessions: user_id → chat_id (v1→v2)")
 
     def prepare(self) -> bool:
         """Проверить, что писать есть куда, ещё до первого хода пользователя.
@@ -209,58 +225,58 @@ class SessionStorage:
             return False
         return True
 
-    def _load_sync(self, user_id: int) -> str | None:
+    def _load_sync(self, chat_id: int) -> str | None:
         conn = self._connect()
         try:
             row = conn.execute(
-                "SELECT payload FROM sessions WHERE user_id = ?", (user_id,)
+                "SELECT payload FROM sessions WHERE chat_id = ?", (chat_id,)
             ).fetchone()
         finally:
             conn.close()
         return row[0] if row else None
 
-    def _save_sync(self, user_id: int, payload: str) -> None:
+    def _save_sync(self, chat_id: int, payload: str) -> None:
         conn = self._connect()
         try:
             conn.execute(
-                "INSERT INTO sessions (user_id, updated_at, payload) VALUES (?, ?, ?) "
-                "ON CONFLICT(user_id) DO UPDATE SET "
+                "INSERT INTO sessions (chat_id, updated_at, payload) VALUES (?, ?, ?) "
+                "ON CONFLICT(chat_id) DO UPDATE SET "
                 "updated_at = excluded.updated_at, payload = excluded.payload",
-                (user_id, datetime.now(UTC).isoformat(timespec="seconds"), payload),
+                (chat_id, datetime.now(UTC).isoformat(timespec="seconds"), payload),
             )
             conn.commit()
         finally:
             conn.close()
 
-    async def load(self, user_id: int) -> str | None:
+    async def load(self, chat_id: int) -> str | None:
         if not self._enabled:
             return None
         try:
-            return await asyncio.to_thread(self._load_sync, user_id)
+            return await asyncio.to_thread(self._load_sync, chat_id)
         except (sqlite3.Error, OSError) as exc:
             self._disable(exc)
             return None
 
-    async def save(self, user_id: int, payload: str) -> None:
+    async def save(self, chat_id: int, payload: str) -> None:
         if not self._enabled:
             return
         try:
-            await asyncio.to_thread(self._save_sync, user_id, payload)
+            await asyncio.to_thread(self._save_sync, chat_id, payload)
         except (sqlite3.Error, OSError) as exc:
             self._disable(exc)
 
-    async def forget(self, user_id: int) -> None:
+    async def forget(self, chat_id: int) -> None:
         if not self._enabled:
             return
         try:
-            await asyncio.to_thread(self._forget_sync, user_id)
+            await asyncio.to_thread(self._forget_sync, chat_id)
         except (sqlite3.Error, OSError) as exc:
             self._disable(exc)
 
-    def _forget_sync(self, user_id: int) -> None:
+    def _forget_sync(self, chat_id: int) -> None:
         conn = self._connect()
         try:
-            conn.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
+            conn.execute("DELETE FROM sessions WHERE chat_id = ?", (chat_id,))
             conn.commit()
         finally:
             conn.close()

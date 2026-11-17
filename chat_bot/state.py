@@ -74,7 +74,7 @@ class SessionStore:
         self._max_history = max_history
         self._storage = storage
         self._sessions: dict[int, Session] = {}
-        # Пользователи, чья сессия уже прочитана с диска (или заведена заново).
+        # Чаты, чья сессия уже прочитана с диска (или заведена заново).
         self._loaded: set[int] = set()
 
     @property
@@ -100,43 +100,43 @@ class SessionStore:
             keep_recent=self._defaults.keep_recent,
         )
 
-    def get(self, user_id: int) -> Session:
-        session = self._sessions.get(user_id)
+    def get(self, chat_id: int) -> Session:
+        session = self._sessions.get(chat_id)
         if session is None:
             session = Session(settings=self._fresh(), defaults=self._defaults)
-            self._sessions[user_id] = session
+            self._sessions[chat_id] = session
         return session
 
-    async def ensure_loaded(self, user_id: int) -> Session:
+    async def ensure_loaded(self, chat_id: int) -> Session:
         """Вернуть сессию, при первом обращении подняв её с диска.
 
         Один раз на пользователя: дальше источник правды — память, а на диск
         пишем после каждого изменения (`save`/`forget`).
         """
-        if user_id in self._loaded:
-            return self.get(user_id)
-        self._loaded.add(user_id)
-        session = self.get(user_id)
+        if chat_id in self._loaded:
+            return self.get(chat_id)
+        self._loaded.add(chat_id)
+        session = self.get(chat_id)
         if self._storage is None or not self._storage.enabled:
             return session
-        raw = await self._storage.load(user_id)
+        raw = await self._storage.load(chat_id)
         if raw is None:
             return session
         restored = restore(raw, self._defaults, self._max_history)
         if restored is None:
-            logger.warning("сессия %s в базе нечитаема, начинаем заново", user_id)
+            logger.warning("сессия %s в базе нечитаема, начинаем заново", chat_id)
             return session
         session.settings = restored.settings
         session.history = restored.history
         session.compression.summary = restored.summary
         return session
 
-    async def save(self, user_id: int, session: Session) -> None:
+    async def save(self, chat_id: int, session: Session) -> None:
         if self._storage is None or not self._storage.enabled:
             return
         payload = dump(session.settings, session.history, session.compression)
-        await self._storage.save(user_id, payload)
+        await self._storage.save(chat_id, payload)
 
-    async def forget(self, user_id: int, session: Session) -> None:
+    async def forget(self, chat_id: int, session: Session) -> None:
         """История стёрта — убрать с диска, но настройки оставить."""
-        await self.save(user_id, session)
+        await self.save(chat_id, session)

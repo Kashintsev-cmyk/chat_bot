@@ -86,3 +86,79 @@ def test_reset_settings_restores_defaults() -> None:
     session.reset_settings()
     assert session.settings.model == MODEL_IDS[0]
     assert session.settings.system == ""
+
+
+# ---------- P1.3: ключ сессии по chat_id ----------
+
+
+def test_session_key_by_chat_id() -> None:
+    """Ключ — chat_id: в группе (chat=100) и личке (chat=user) разные сессии."""
+    from chat_bot.settings import UserSettings
+    from chat_bot.state import SessionStore
+
+    defaults = UserSettings(model="anthropic/claude-haiku-5.5")
+    store = SessionStore(defaults, max_history=10)
+
+    # Один и тот же чат → одна и та же сессия
+    a = store.get(100)
+    b = store.get(100)
+    assert a is b
+
+    # Разные чаты → разные сессии
+    c = store.get(101)
+    assert c is not a
+
+
+def test_storage_migration_v1_to_v2(tmp_path) -> None:
+    """v1 (user_id) → v2 (chat_id): старые записи переживают миграцию.
+
+    Личка: chat_id == user_id, поэтому существующие сессии читаются как раньше.
+    Группа: старых записей не было; если бы были — они «фантомные» (chat_id
+    группы != user_id автора), но не мешают.
+    """
+    import sqlite3
+
+    from chat_bot.storage import SessionStorage
+
+    db_path = tmp_path / "sessions.db"
+    # Создать v1 схему вручную
+    conn = sqlite3.connect(db_path)
+    conn.execute(
+        "CREATE TABLE sessions ("
+        "user_id INTEGER PRIMARY KEY, "
+        "updated_at TEXT NOT NULL, "
+        "payload TEXT NOT NULL)"
+    )
+    conn.execute(
+        "INSERT INTO sessions VALUES (123, '2026-11-16T00:00:00', '{\"v\":1}')"
+    )
+    conn.commit()
+    conn.close()
+
+    # Открыть через SessionStorage — миграция должна сработать.
+    # Соединение ленивое: __init__ базу не трогает, миграция в _connect().
+    storage = SessionStorage(db_path)
+    assert storage.enabled
+    assert storage.prepare() is True
+    # Проверить колонку
+    conn = sqlite3.connect(db_path)
+    cols = {row[1] for row in conn.execute("PRAGMA table_info(sessions)")}
+    conn.close()
+    assert "chat_id" in cols
+    assert "user_id" not in cols
+    # Данные на месте
+    conn = sqlite3.connect(db_path)
+    rows = list(conn.execute("SELECT chat_id, payload FROM sessions"))
+    conn.close()
+    assert rows == [(123, '{"v":1}')]
+
+
+def test_storage_migration_idempotent(tmp_path) -> None:
+    """Повторное открытие v2-базы — no-op (не пытается снова RENAME)."""
+    from chat_bot.storage import SessionStorage
+
+    db_path = tmp_path / "sessions.db"
+    assert SessionStorage(db_path).prepare()  # создаёт v2
+    assert db_path.exists()
+    # Второй раз — не должно упасть
+    assert SessionStorage(db_path).prepare()

@@ -27,6 +27,17 @@ htmlcov/
 .env.*
 !.env.example
 
+# SQLite (сессионная БД: SESSION_DB, по умолчанию /var/lib/chat-bot/sessions.db;
+# файл в корне появляется только при ручном запуске без SESSION_DB)
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite-journal
+*.sqlite-wal
+*.sqlite-shm
+
 # Logs
 *.log
 

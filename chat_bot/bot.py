@@ -82,6 +82,19 @@ class BotApp:
             return True
         return user_id is not None and user_id in self.settings.allowed_user_ids
 
+    def _session_key(self, message: Message) -> int | None:
+        """Проверить доступ (по user_id) и вернуть ключ сессии (chat_id).
+
+        Разделение важнее, чем кажется: доступ — свойство человека, а история
+        диалога — свойство чата. В группе несколько разрешённых участников
+        должны видеть одну историю, а личка с ботом — свою собственную.
+        `None` означает «отказать»: вызывающий отвечает DENIED_TEXT.
+        """
+        uid = _uid(message)
+        if not self._allowed(uid):
+            return None
+        return _chat_id(message)
+
     def build_router(self) -> Router:
         router = Router(name="chat_bot")
         self._register(router)
@@ -102,11 +115,11 @@ class BotApp:
 
         @router.message(Command("settings"))
         async def on_settings(message: Message) -> None:
-            uid = _uid(message)
-            if not self._allowed(uid) or uid is None:
+            chat_id = self._session_key(message)
+            if chat_id is None:
                 await message.answer(DENIED_TEXT)
                 return
-            session = await self.store.ensure_loaded(uid)
+            session = await self.store.ensure_loaded(chat_id)
             await message.answer(
                 self._main_text(session),
                 reply_markup=kb.main_menu_keyboard(get_model(session.settings.model)),
@@ -115,14 +128,14 @@ class BotApp:
 
         @router.message(Command("new"))
         async def on_new(message: Message) -> None:
-            uid = _uid(message)
-            if not self._allowed(uid) or uid is None:
+            chat_id = self._session_key(message)
+            if chat_id is None:
                 await message.answer(DENIED_TEXT)
                 return
-            session = await self.store.ensure_loaded(uid)
+            session = await self.store.ensure_loaded(chat_id)
             async with session.lock:
                 session.reset_history()
-            await self.store.forget(uid, session)
+            await self.store.forget(chat_id, session)
             await message.answer(
                 "🧹 История очищена. Начните новый диалог.",
                 reply_markup=kb.main_menu_keyboard(get_model(session.settings.model)),
@@ -131,11 +144,11 @@ class BotApp:
 
         @router.message(Command("model"))
         async def on_model(message: Message) -> None:
-            uid = _uid(message)
-            if not self._allowed(uid) or uid is None:
+            chat_id = self._session_key(message)
+            if chat_id is None:
                 await message.answer(DENIED_TEXT)
                 return
-            session = await self.store.ensure_loaded(uid)
+            session = await self.store.ensure_loaded(chat_id)
             await message.answer(
                 kb.models_text(get_model(session.settings.model)),
                 reply_markup=kb.models_keyboard(session.settings.model),
@@ -144,11 +157,11 @@ class BotApp:
 
         @router.message(Command("reasoning"))
         async def on_reasoning(message: Message) -> None:
-            uid = _uid(message)
-            if not self._allowed(uid) or uid is None:
+            chat_id = self._session_key(message)
+            if chat_id is None:
                 await message.answer(DENIED_TEXT)
                 return
-            session = await self.store.ensure_loaded(uid)
+            session = await self.store.ensure_loaded(chat_id)
             info = get_model(session.settings.model)
             if info is None or not info.capabilities.reasoning:
                 await message.answer("Модель не поддерживает reasoning.")
@@ -164,11 +177,11 @@ class BotApp:
 
         @router.message(Command("verbosity"))
         async def on_verbosity(message: Message) -> None:
-            uid = _uid(message)
-            if not self._allowed(uid) or uid is None:
+            chat_id = self._session_key(message)
+            if chat_id is None:
                 await message.answer(DENIED_TEXT)
                 return
-            session = await self.store.ensure_loaded(uid)
+            session = await self.store.ensure_loaded(chat_id)
             info = get_model(session.settings.model)
             if info is None or not info.capabilities.verbosity:
                 await message.answer("Модель не поддерживает verbosity.")
@@ -182,8 +195,7 @@ class BotApp:
 
         @router.message(Command("help"))
         async def on_help(message: Message) -> None:
-            uid = _uid(message)
-            if not self._allowed(uid) or uid is None:
+            if not self._allowed(_uid(message)):
                 await message.answer(DENIED_TEXT)
                 return
             await message.answer(
@@ -201,15 +213,15 @@ class BotApp:
 
         @router.message(Command("reset"))
         async def on_reset(message: Message) -> None:
-            uid = _uid(message)
-            if not self._allowed(uid) or uid is None:
+            chat_id = self._session_key(message)
+            if chat_id is None:
                 await message.answer(DENIED_TEXT)
                 return
-            session = await self.store.ensure_loaded(uid)
+            session = await self.store.ensure_loaded(chat_id)
             async with session.lock:
                 session.reset_settings()
                 session.reset_history()
-            await self.store.save(uid, session)
+            await self.store.save(chat_id, session)
             await message.answer(
                 "↩️ Настройки сброшены к значениям по умолчанию, история очищена.",
                 reply_markup=kb.main_menu_keyboard(get_model(session.settings.model)),
@@ -226,11 +238,11 @@ class BotApp:
 
         @router.message(F.text)
         async def on_text(message: Message) -> None:
-            uid = _uid(message)
-            if not self._allowed(uid) or uid is None:
+            chat_id = self._session_key(message)
+            if chat_id is None:
                 await message.answer(DENIED_TEXT)
                 return
-            session = await self.store.ensure_loaded(uid)
+            session = await self.store.ensure_loaded(chat_id)
             text = message.text or ""
 
             # Ожидаем ввод system prompt из меню.
@@ -245,11 +257,11 @@ class BotApp:
 
     async def _on_media(self, message: Message) -> None:
         """Фото или документ-картинка: собрать data-URL и отвечать как на текст."""
-        uid = _uid(message)
-        if not self._allowed(uid) or uid is None:
+        chat_id = self._session_key(message)
+        if chat_id is None:
             await message.answer(DENIED_TEXT)
             return
-        session = await self.store.ensure_loaded(uid)
+        session = await self.store.ensure_loaded(chat_id)
 
         error = attachment_error(message.photo or [], message.document)
         if error is not None:
@@ -346,9 +358,9 @@ class BotApp:
 
         answer = completion.text or "(пустой ответ)"
         footer = _cost_footer(s.model, completion)
-        uid = _uid(message)
-        if uid is not None:
-            await self.store.save(uid, session)
+        chat_id = _chat_id(message)
+        if chat_id is not None:
+            await self.store.save(chat_id, session)
         await _send_answer(message, answer, footer)
 
     async def _maybe_compress(self, session: Session) -> None:
@@ -378,23 +390,24 @@ class BotApp:
     # --- меню ----------------------------------------------------------------
 
     async def _on_menu(self, callback: CallbackQuery) -> None:
-        uid = callback.from_user.id
-        if not self._allowed(uid):
+        if not self._allowed(callback.from_user.id):
             await callback.answer(DENIED_TEXT, show_alert=True)
             return
-        session = await self.store.ensure_loaded(uid)
-        data = callback.data or ""
         msg = callback.message
-        if not isinstance(msg, Message):
+        if not isinstance(msg, Message) or msg.chat is None:
             await callback.answer()
             return
+        # Кнопка нажата в конкретном чате — ключ сессии его id, а не автора.
+        chat_id = msg.chat.id
+        session = await self.store.ensure_loaded(chat_id)
+        data = callback.data or ""
         s = session.settings
 
         async def show(text: str, markup: InlineKeyboardMarkup) -> None:
             await msg.edit_text(text, reply_markup=markup, parse_mode="HTML")
             # Любая ветка меню меняет настройки или историю — сохраняем сразу,
             # чтобы рестарт не откатил выбор пользователя.
-            await self.store.save(uid, session)
+            await self.store.save(chat_id, session)
             await callback.answer()
 
         if data == kb.CB_MENU:
@@ -568,9 +581,9 @@ class BotApp:
             session.pending_input = "system"
             return
         session.settings.system = text.strip()
-        uid = _uid(message)
-        if uid is not None:
-            await self.store.save(uid, session)
+        chat_id = _chat_id(message)
+        if chat_id is not None:
+            await self.store.save(chat_id, session)
         await message.answer(
             "System prompt сохранён.",
             reply_markup=kb.main_menu_keyboard(get_model(session.settings.model)),
@@ -662,6 +675,12 @@ def _strip_tags(text: str) -> str:
 def _uid(message: Message) -> int | None:
     user = message.from_user
     return user.id if user is not None else None
+
+
+def _chat_id(message: Message) -> int | None:
+    """Ключ сессии: id чата. В личке совпадает с user_id, в группе — нет."""
+    chat = message.chat
+    return chat.id if chat is not None else None
 
 
 async def run_bot(settings: Settings) -> None:

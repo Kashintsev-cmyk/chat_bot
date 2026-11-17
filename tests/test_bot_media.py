@@ -60,6 +60,7 @@ class FakeMessage:
         document: Any | None = None,
         bot: FakeBot | None = None,
         user_id: int = UID,
+        chat_id: int | None = None,
     ) -> None:
         self.text = text
         self.caption = caption
@@ -67,6 +68,8 @@ class FakeMessage:
         self.document = document
         self.bot = bot or FakeBot()
         self.from_user = SimpleNamespace(id=user_id)
+        # В личке chat_id совпадает с user_id — так и по умолчанию.
+        self.chat = SimpleNamespace(id=user_id if chat_id is None else chat_id)
         self.answers: list[tuple[str, Any]] = []
 
     async def answer(self, text: str, **kwargs: Any) -> FakeMessage:
