@@ -55,6 +55,12 @@ class Session:
     pending_input: str | None = None
     # Какую сессию переименовываем, пока ждём ввод имени (None — активную).
     pending_session_id: str | None = None
+    # usage.input_tokens последнего запроса — ФАКТ провайдера, не оценка.
+    # База для триггера компрессии: эвристика len/3 недооценивает в 2-3 раза.
+    last_input_tokens: int = 0
+    # Эвристическая оценка тех же messages, что дали last_input_tokens.
+    # Отношение этих двух даёт коэффициент пересчёта эвристики в реальность.
+    last_estimate_tokens: int = 0
 
     def add(
         self,

@@ -157,6 +157,8 @@ def test_split_point_tiny_history(n: int) -> None:
 # ---------- P1.1: триггер по токенам ----------
 
 from chat_bot.compression import (  # noqa: E402
+    _COMPRESS_TRIGGER_RATIO,
+    effective_tokens,
     estimate_tokens,
     should_compress,
 )
@@ -185,13 +187,26 @@ def test_should_compress_below_min_total():
     assert not should_compress(h, keep_recent=2, long_context_threshold=100_000)
 
 
+def test_compress_trigger_ratio_is_cost_conscious():
+    assert _COMPRESS_TRIGGER_RATIO == 0.25
+
+
+def test_should_compress_around_40_percent_threshold():
+    history = _msgs(30, "x" * 4_000)  # около 40K токенов
+    assert should_compress(
+        history,
+        keep_recent=6,
+        long_context_threshold=100_000,
+    )
+
+
 def test_should_compress_below_threshold():
     h = _msgs(20, "x" * 30)  # ~200 токенов
     assert not should_compress(h, keep_recent=4, long_context_threshold=100_000)
 
 
 def test_should_compress_above_threshold():
-    # 30 сообщений * 10_000 симв. // 3 = 100K токенов; порог 80K — триггер
+    # 30 сообщений * 10_000 симв. // 3 = 100K токенов; порог 25K — триггер
     h = _msgs(30, "x" * 10_000)
     assert should_compress(h, keep_recent=6, long_context_threshold=100_000)
 
@@ -204,6 +219,63 @@ def test_should_compress_respects_old_share():
 def test_should_compress_high_threshold_no_trigger():
     h = _msgs(30, "x" * 10_000)  # ~100K токенов
     assert not should_compress(h, keep_recent=6, long_context_threshold=1_000_000)
+
+
+# ---------- P1.1c: триггер от ФАКТА usage провайдера ----------
+
+
+def test_effective_tokens_without_fact_is_estimate():
+    h = _msgs(10, "x" * 30)
+    assert effective_tokens(h) == estimate_tokens(h)
+
+
+def test_effective_tokens_uses_provider_fact():
+    """Эвристика дала 100, провайдер выставил 300 — база 300."""
+    h = _msgs(10, "x" * 30)
+    est = estimate_tokens(h)
+    assert est > 0
+    assert effective_tokens(h, last_input_tokens=300, last_estimate_tokens=est) == 300
+
+
+def test_effective_tokens_scales_delta_by_fact_ratio():
+    """Прирост сверх сохранённой оценки масштабируется на факт/эвристику."""
+    base = _msgs(10, "x" * 30)
+    est_base = estimate_tokens(base)
+    # Факт вдвое больше эвристики — коэффициент 2.
+    fact = est_base * 2
+    grown = base + _msgs(2, "x" * 30)  # +2 сообщения
+    delta = estimate_tokens(grown) - est_base
+    got = effective_tokens(grown, last_input_tokens=fact, last_estimate_tokens=est_base)
+    assert got == fact + delta * 2
+
+
+def test_effective_tokens_ignores_negative_delta():
+    """История стала короче (обрезка/сжатие) — не уходим ниже факта."""
+    base = _msgs(10, "x" * 30)
+    est_base = estimate_tokens(base)
+    shrunk = base[:4]
+    got = effective_tokens(
+        shrunk, last_input_tokens=est_base * 2, last_estimate_tokens=est_base
+    )
+    assert got == est_base * 2
+
+
+def test_should_compress_uses_provider_fact():
+    """Эвристика ниже порога, но факт провайдера — выше: триггер есть.
+
+    Ровно ситуация chat_bot: estimate=23K, факт RouterAI=56K, порог 80K
+    при триггере 0.8 → 64K не берём, но при пороге 60K срабатывает.
+    """
+    h = _msgs(20, "x" * 100)  # ~666 токенов по эвристике
+    est = estimate_tokens(h)
+    assert not should_compress(h, keep_recent=6, long_context_threshold=100_000)
+    assert should_compress(
+        h,
+        keep_recent=6,
+        long_context_threshold=100_000,
+        last_input_tokens=est * 200,  # факт в 200 раз больше эвристики
+        last_estimate_tokens=est,
+    )
 
 
 # ---------- P1.1b: публичный drop_oldest_rounds ----------

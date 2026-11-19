@@ -223,6 +223,7 @@ class LLMClient:
         max_tokens: int,
         reasoning_effort: str = "",
         verbosity: str = "",
+        session_id: str = "",
         **extra: Any,
     ) -> Completion:
         """Отправить сообщения в модель и вернуть текст, usage и cost.
@@ -230,6 +231,9 @@ class LLMClient:
         `model` — `ModelInfo` (предпочтительно) или str id (backward-compat).
         `extra` — sampling/tools/tool_choice/response_format/stop; фильтруются
         по capabilities, лишние молча отбрасываются.
+        `session_id` — ключ sticky-роутинга провайдера: с ним последующие
+        запросы диалога идут к тому же провайдеру, который держит наш
+        префиксный кэш. Без него кэш промахивается при смене провайдера.
         """
         info = model if isinstance(model, ModelInfo) else get_model(model)
         if info is None:
@@ -237,12 +241,18 @@ class LLMClient:
         kwargs = build_request_kwargs(
             info, messages, max_tokens, reasoning_effort, verbosity, **extra
         )
+        if info.id.startswith("anthropic/"):
+            kwargs.setdefault("extra_body", {})["cache_control"] = {"type": "ephemeral"}
         typed = cast(list[ChatCompletionMessageParam], kwargs.pop("messages"))
+
+        headers: dict[str, str] = {}
+        if session_id:
+            headers["x-session-id"] = session_id
 
         async def _call() -> Any:
             try:
                 return await self._client.chat.completions.create(
-                    messages=typed, **kwargs
+                    messages=typed, extra_headers=headers or None, **kwargs
                 )
             except BadRequestError as exc:
                 if is_context_length_error(exc):

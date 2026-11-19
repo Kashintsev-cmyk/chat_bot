@@ -49,8 +49,12 @@ class Settings:
     default_max_tokens: int = 4096
     default_compression_on: bool = True
     default_keep_recent: int = 6
-    # Жёсткий потолок истории (сообщений), сверх порога сжатия.
-    max_history: int = 40
+    # Жёсткий потолок истории (сообщений). Должен быть заметно выше порога
+    # сжатия, иначе trim() обрезает раньше, чем триггер сработает: при 40
+    # сообщениях эвристика даёт ~23K токенов, а триггер требует 80K —
+    # сжатие не наступало никогда. 200 сообщений ≈ 350K символов ≈ 80-110K
+    # реальных токенов, то есть порог достижим с запасом.
+    max_history: int = 200
     # Файл SQLite с сессиями. Пусто — история живёт только в памяти процесса.
     session_db: str = ""
     # Пустой набор = доступ открыт всем пользователям.
@@ -81,7 +85,7 @@ class Settings:
         if keep_recent < 1:
             raise ValueError("KEEP_RECENT должен быть >= 1")
 
-        max_history = _parse_int(source.get("MAX_HISTORY", "40"), "MAX_HISTORY")
+        max_history = _parse_int(source.get("MAX_HISTORY", "200"), "MAX_HISTORY")
         if max_history < 1:
             raise ValueError("MAX_HISTORY должен быть >= 1")
 

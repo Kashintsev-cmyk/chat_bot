@@ -36,9 +36,11 @@ class _FakeCreate:
     def __init__(self, response: Any) -> None:
         self.response = response
         self.calls = 0
+        self.last_kwargs: dict[str, Any] = {}
 
     async def create(self, **kwargs: Any) -> Any:
         self.calls += 1
+        self.last_kwargs = kwargs
         return self.response
 
 
@@ -94,6 +96,46 @@ def test_response_error_handles_plain_string() -> None:
 
 
 # ---------- complete() ----------
+
+
+@pytest.mark.asyncio
+async def test_complete_passes_sticky_header_and_parses_cached_tokens() -> None:
+    response = SimpleNamespace(
+        choices=[SimpleNamespace(message=SimpleNamespace(content="ответ"))],
+        usage=SimpleNamespace(
+            prompt_tokens=20,
+            completion_tokens=2,
+            prompt_tokens_details=SimpleNamespace(cached_tokens=12),
+        ),
+    )
+    client, fake = _client_with(response)
+    result = await client.complete(
+        model="anthropic/claude-sonnet-5.5",
+        messages=[{"role": "user", "content": "hi"}],
+        max_tokens=64,
+        session_id="session-123",
+    )
+    assert fake.last_kwargs["extra_headers"] == {"x-session-id": "session-123"}
+    assert fake.last_kwargs["extra_body"] == {"cache_control": {"type": "ephemeral"}}
+    assert result.cache_read_tokens == 12
+
+
+@pytest.mark.asyncio
+async def test_complete_non_anthropic_omits_cache_control() -> None:
+    client, fake = _client_with(_ok_response())
+    await client.complete(
+        model="openai/gpt-6-luna-pro",
+        messages=[{"role": "user", "content": "hi"}],
+        max_tokens=64,
+    )
+    assert "extra_body" not in fake.last_kwargs
+
+
+@pytest.mark.asyncio
+async def test_complete_without_session_omits_sticky_header() -> None:
+    client, fake = _client_with(_ok_response())
+    await _complete(client)
+    assert fake.last_kwargs["extra_headers"] is None
 
 
 @pytest.mark.asyncio

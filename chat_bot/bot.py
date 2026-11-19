@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import html
 import logging
 import re
@@ -20,7 +21,7 @@ from aiogram.types import (
 
 from chat_bot import keyboards as kb
 from chat_bot import texts
-from chat_bot.compression import compress
+from chat_bot.compression import compress, estimate_tokens
 from chat_bot.config import Settings
 from chat_bot.documents import (
     DocumentError,
@@ -535,6 +536,13 @@ class BotApp:
                 images=images,
                 file_parts=file_parts,
             )
+            # Ключ sticky-роутинга: держит диалог у одного провайдера,
+            # который уже прогрел префиксный кэш нашего промпта.
+            chat_id = _chat_id(message)
+            sticky_id = ""
+            if chat_id is not None:
+                with contextlib.suppress(Exception):
+                    sticky_id = self.store.active_id(chat_id)
             try:
                 if s.compression_on:
                     await self._maybe_compress(session)
@@ -543,6 +551,7 @@ class BotApp:
                     self.llm,
                     model=s.model,
                     history=session.history,
+                    session_id=sticky_id,
                     compression_state=session.compression,
                     system=s.system,
                     max_tokens=s.max_tokens,
@@ -562,6 +571,21 @@ class BotApp:
                 _rollback(session, history_before)
                 await message.answer(ERROR_TEXT)
                 return
+            # Факт usage провайдера — база для триггера компрессии.
+            # Эвристика estimate_tokens недооценивает в 2-3 раза, поэтому
+            # сжимать по ней — ждать сжатия при реальных 150K+ токенах.
+            if completion.input_tokens > 0:
+                session.last_input_tokens = completion.input_tokens
+                session.last_estimate_tokens = estimate_tokens(session.history)
+                cache_share = completion.cache_read_tokens / completion.input_tokens
+                logger.info(
+                    "usage: model=%s in=%d cache_read=%d (%.0f%%) out=%d",
+                    s.model,
+                    completion.input_tokens,
+                    completion.cache_read_tokens,
+                    cache_share * 100,
+                    completion.output_tokens,
+                )
             session.add("assistant", completion.text, self.store.max_history)
 
         answer = completion.text or "(пустой ответ)"
@@ -584,16 +608,40 @@ class BotApp:
             return result.text
 
         session.compression.tick()
+        threshold = _long_context_threshold(session)
+        logger.info(
+            "_maybe_compress: model=%s, history=%d, compression_on=%s, "
+            "cooldown=%d, threshold=%d, keep_recent=%d, last_input=%d, last_est=%d",
+            s.model,
+            len(session.history),
+            s.compression_on,
+            session.compression.cooldown,
+            threshold,
+            s.keep_recent,
+            session.last_input_tokens,
+            session.last_estimate_tokens,
+        )
         recent = await compress(
             state=session.compression,
             history=session.history,
             keep_recent=s.keep_recent,
             summary_model=self.settings.summary_model,
             summarize=summarize,
-            long_context_threshold=_long_context_threshold(session),
+            long_context_threshold=threshold,
+            last_input_tokens=session.last_input_tokens,
+            last_estimate_tokens=session.last_estimate_tokens,
         )
         if recent is not None:
+            logger.info(
+                "compression succeeded: %d → %d messages",
+                len(session.history),
+                len(recent),
+            )
             session.history = recent
+            # История переписана — прежний usage к ней больше не относится.
+            # Следующий триггер посчитает заново от факта нового запроса.
+            session.last_input_tokens = 0
+            session.last_estimate_tokens = 0
 
     # --- меню ----------------------------------------------------------------
 

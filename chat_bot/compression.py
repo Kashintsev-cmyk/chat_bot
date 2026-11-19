@@ -27,7 +27,7 @@ _TOKENS_PER_CHAR = 3  # грубая эвристика: 1 токен ≈ 3 си
 # RouterAI: 8x8 PNG = 30 prompt-токенов у Claude и 1507 у GPT-6 Luna Pro.
 # Берём с запасом — недооценка ломает триггер компрессии.
 _TOKENS_PER_IMAGE = 1_600
-_COMPRESS_TRIGGER_RATIO = 0.8  # триггер по токенам: 80% long_context_threshold
+_COMPRESS_TRIGGER_RATIO = 0.25  # начинаем сжимать задолго до порога дорогого контекста
 PTL_MAX_RETRIES = 3
 _PTL_DROP_FRACTION = 0.2
 _MAX_FAIL_STREAK = 2
@@ -76,20 +76,69 @@ def estimate_tokens(messages: list[Message]) -> int:
     return chars // _TOKENS_PER_CHAR + images * _TOKENS_PER_IMAGE
 
 
+def effective_tokens(
+    history: list[Message],
+    last_input_tokens: int = 0,
+    last_estimate_tokens: int = 0,
+) -> int:
+    """Размер запроса в токенах: факт провайдера + прирост сверх него.
+
+    `estimate_tokens` недооценивает в 2-3 раза: она считает только `content`
+    истории, а провайдер видит ещё system-промпт, обвязку и file_parts.
+    На живой сессии chat_bot эвристика дала 23K там, где RouterAI выставил
+    ~56K input-токенов.
+
+    Поэтому базой служит `last_input_tokens` — фактический usage предыдущего
+    запроса, а приращение считается по эвристике и масштабируется на
+    отношение факт/эвристика, снятое на том же наборе сообщений.
+    Пока факта нет (новая сессия, сразу после сжатия) — коэффициент 1.0.
+    """
+    estimate = estimate_tokens(history)
+    if last_input_tokens <= 0:
+        return estimate
+    # Насколько эвристика отстаёт от провайдера на известной точке.
+    ratio = 1.0
+    if last_estimate_tokens > 0:
+        ratio = last_input_tokens / last_estimate_tokens
+    # Прирост относительно сохранённой оценки — новые сообщения после запроса.
+    delta = max(0, estimate - last_estimate_tokens)
+    return last_input_tokens + int(delta * ratio)
+
+
 def should_compress(
     history: list[Message],
     keep_recent: int,
     long_context_threshold: int,
     trigger_ratio: float = _COMPRESS_TRIGGER_RATIO,
+    last_input_tokens: int = 0,
+    last_estimate_tokens: int = 0,
 ) -> bool:
     """Пора ли сжимать: сообщений достаточно И токены близко к порогу удорожания.
 
     long_context_threshold — из caps выбранной ОСНОВНОЙ модели (не суммаризатора):
     компрессия защищает от удорожания input основного запроса.
+
+    last_input_tokens/last_estimate_tokens — факт usage предыдущего запроса
+    и оценка тех же сообщений (см. `effective_tokens`).
     """
-    if split_point(history, keep_recent) is None:
+    split_idx = split_point(history, keep_recent)
+    if split_idx is None:
         return False
-    return estimate_tokens(history) >= long_context_threshold * trigger_ratio
+    tokens = effective_tokens(history, last_input_tokens, last_estimate_tokens)
+    threshold = long_context_threshold * trigger_ratio
+    result = tokens >= threshold
+    if not result:
+        logger.info(
+            "compression trigger not met: tokens=%d < threshold=%d "
+            "(%.1f * %d, fact=%d est=%d)",
+            tokens,
+            int(threshold),
+            trigger_ratio,
+            long_context_threshold,
+            last_input_tokens,
+            last_estimate_tokens,
+        )
+    return result
 
 
 def split_point(history: list[Message], keep_recent: int) -> int | None:
@@ -100,7 +149,15 @@ def split_point(history: list[Message], keep_recent: int) -> int | None:
     cut = total - keep_recent
     if cut <= 0:
         return None
-    if cut / total < MIN_OLD_SHARE:
+    old_share = cut / total
+    if old_share < MIN_OLD_SHARE:
+        logger.info(
+            "split_point blocked: old_share=%.2f < MIN_OLD_SHARE=%.2f (cut=%d/%d)",
+            old_share,
+            MIN_OLD_SHARE,
+            cut,
+            total,
+        )
         return None
     # Старая часть должна начинаться с user и заканчиваться assistant,
     # чтобы не резать раунд посередине.
@@ -136,18 +193,32 @@ async def compress(
     summarize: Summarizer,
     max_tokens: int = 2048,
     long_context_threshold: int = 100_000,
+    last_input_tokens: int = 0,
+    last_estimate_tokens: int = 0,
 ) -> list[Message] | None:
     """Сжать историю. Возвращает новый список сообщений или None, если не сжато.
 
     При успехе обновляет state.summary. При ошибке — увеличивает fail_streak.
 
     Триггер — по токенам (should_compress): защита от удорожания input при
-    превышении long_context_threshold основной модели (0.8 * threshold).
+    приближении к порогу long_context_threshold основной модели (0.25 * threshold).
+    Считается от факта usage провайдера, если он известен (см. effective_tokens).
     PTL-retry ниже — уже про переполнение контекста САМОГО суммаризатора.
     """
     if state.cooldown > 0:
+        logger.info(
+            "compress blocked: cooldown=%d (fail_streak=%d)",
+            state.cooldown,
+            state.fail_streak,
+        )
         return None
-    if not should_compress(history, keep_recent, long_context_threshold):
+    if not should_compress(
+        history,
+        keep_recent,
+        long_context_threshold,
+        last_input_tokens=last_input_tokens,
+        last_estimate_tokens=last_estimate_tokens,
+    ):
         return None
     cut = split_point(history, keep_recent)
     if cut is None:  # defensive: should_compress уже проверил
