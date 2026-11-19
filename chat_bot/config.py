@@ -29,6 +29,13 @@ def _parse_user_ids(raw: str) -> frozenset[int]:
     return frozenset(ids)
 
 
+def _parse_positive_int(raw: str, name: str) -> int:
+    value = _parse_int(raw, name)
+    if value < 1:
+        raise ValueError(f"{name}={value} должен быть >= 1")
+    return value
+
+
 def _parse_model(source: Mapping[str, str], name: str, default: str) -> str:
     value = source.get(name, default).strip()
     if value not in MODEL_IDS:
@@ -43,6 +50,10 @@ class Settings:
     routerai_base_url: str = DEFAULT_BASE_URL
     # TTL дискового кэша каталога моделей, часы (как в agent-coder).
     models_cache_ttl: int = 24
+    # Каталог дискового кэша каталога моделей. Пусто — XDG-дефолт
+    # ($XDG_CACHE_HOME/chat_bot или ~/.cache/chat_bot). В systemd-юните
+    # задаётся явно: ProtectHome=read-only делает ~/.cache недоступным на запись.
+    models_cache_dir: str = ""
     default_model: str = DEFAULT_MODEL
     summary_model: str = DEFAULT_SUMMARY_MODEL
     # Значения по умолчанию для новой сессии (пользователь меняет их в /settings).
@@ -95,7 +106,10 @@ class Settings:
             bot_token=bot_token,
             routerai_api_key=api_key,
             routerai_base_url=source.get("ROUTERAI_BASE_URL", DEFAULT_BASE_URL).strip(),
-            models_cache_ttl=int(source.get("MODELS_CACHE_TTL", "24")),
+            models_cache_ttl=_parse_positive_int(
+                source.get("MODELS_CACHE_TTL", "24"), "MODELS_CACHE_TTL"
+            ),
+            models_cache_dir=source.get("MODELS_CACHE_DIR", "").strip(),
             default_model=_parse_model(source, "DEFAULT_MODEL", DEFAULT_MODEL),
             summary_model=_parse_model(source, "SUMMARY_MODEL", DEFAULT_SUMMARY_MODEL),
             default_max_tokens=max_tokens,

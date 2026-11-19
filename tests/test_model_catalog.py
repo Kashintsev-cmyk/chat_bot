@@ -123,3 +123,60 @@ def test_parse_api_filters_to_fallback(isolated_catalog):
     parsed = isolated_catalog._parse_api_response(data)
     assert known in parsed
     assert "unknown/model" not in parsed
+
+
+def test_init_uses_explicit_cache_dir(tmp_path):
+    """MODELS_CACHE_DIR перекрывает XDG-дефолт (в unit'е ~/.cache read-only)."""
+    from chat_bot.config import Settings
+
+    target = tmp_path / "custom"
+    settings = Settings(
+        bot_token="t", routerai_api_key="k", models_cache_dir=str(target)
+    )
+    cat = mc.ModelCatalog()
+    cat.init(settings)
+    assert cat._cache_dir == target
+
+
+def test_init_falls_back_to_xdg(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    from chat_bot.config import Settings
+
+    cat = mc.ModelCatalog()
+    cat.init(Settings(bot_token="t", routerai_api_key="k"))
+    assert cat._cache_dir == tmp_path / "chat_bot"
+
+
+def test_write_cache_then_load_roundtrip_in_custom_dir(tmp_path):
+    """Сквозная проверка: запись в writable-каталог и чтение из него."""
+    from chat_bot.config import Settings
+
+    target = tmp_path / "cache"
+    cat = mc.ModelCatalog()
+    cat.init(
+        Settings(bot_token="t", routerai_api_key="k", models_cache_dir=str(target))
+    )
+    cat.load_from_fallback()
+    cat._write_cache()
+    assert (target / "models.json").is_file()
+
+    fresh = mc.ModelCatalog()
+    fresh.init(
+        Settings(bot_token="t", routerai_api_key="k", models_cache_dir=str(target))
+    )
+    assert fresh.source == "cache"
+
+
+def test_write_cache_failure_logs_hint(tmp_path, caplog):
+    """Неудачная запись — warning с подсказкой про MODELS_CACHE_DIR, без падения."""
+    blocker = tmp_path / "blocker"
+    blocker.write_text("not a dir", encoding="utf-8")
+
+    cat = mc.ModelCatalog()
+    cat._cache_dir = blocker / "chat_bot"
+    with caplog.at_level("WARNING"):
+        cat._write_cache()
+
+    assert "model cache write failed" in caplog.text
+    assert "MODELS_CACHE_DIR" in caplog.text
+    assert not (blocker / "chat_bot").exists()

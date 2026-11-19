@@ -33,6 +33,17 @@ def _default_cache_dir() -> Path:
     return Path(base) / "chat_bot"
 
 
+def _resolve_cache_dir(configured: str) -> Path:
+    """Каталог кэша: MODELS_CACHE_DIR, иначе XDG-дефолт.
+
+    В systemd-юните `ProtectHome=read-only` делает `~/.cache` недоступным на
+    запись, поэтому в проде путь задаётся явно (CacheDirectory=chat-bot).
+    """
+    if configured:
+        return Path(configured).expanduser()
+    return _default_cache_dir()
+
+
 def _tier_for_price(prompt_price_per_million: float) -> str:
     if prompt_price_per_million <= _TIER_FAST_MAX:
         return "fast"
@@ -70,7 +81,7 @@ class ModelCatalog:
 
     def init(self, settings: Settings) -> None:
         self._cache_ttl_hours = max(1, settings.models_cache_ttl)
-        self._cache_dir = _default_cache_dir()
+        self._cache_dir = _resolve_cache_dir(settings.models_cache_dir)
         self.load_from_fallback()
         self.load_from_cache()
 
@@ -155,7 +166,12 @@ class ModelCatalog:
             )
             os.replace(tmp, self.cache_path)
         except OSError as exc:
-            logger.warning("model cache write failed: %s", exc)
+            logger.warning(
+                "model cache write failed: %s (каталог %s; задайте MODELS_CACHE_DIR "
+                "или CacheDirectory= в unit'е)",
+                exc,
+                self._cache_dir,
+            )
             with contextlib.suppress(OSError):
                 tmp.unlink(missing_ok=True)
 

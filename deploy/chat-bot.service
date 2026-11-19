@@ -21,6 +21,11 @@ WorkingDirectory=/home/botuser/bots/chat_bot
 Environment=PATH=/home/botuser/bots/chat_bot/.venv/bin:/usr/local/bin:/usr/bin:/bin
 Environment=PYTHONUNBUFFERED=1
 EnvironmentFile=/home/botuser/bots/chat_bot/.env
+# Кэш каталога моделей. Идёт после EnvironmentFile= специально: в systemd
+# поздняя директива перекрывает раннюю, и путь должен задавать unit (он связан
+# с CacheDirectory=), а не .env. ProtectHome=read-only делает ~/.cache
+# недоступным на запись, поэтому дефолт здесь не годится.
+Environment=MODELS_CACHE_DIR=/var/cache/chat-bot
 ExecStart=/home/botuser/bots/chat_bot/.venv/bin/python -m chat_bot
 Restart=on-failure
 RestartSec=5
@@ -33,6 +38,11 @@ SyslogIdentifier=chat-bot
 # В .env при этом должен быть SESSION_DB=/var/lib/chat-bot/sessions.db
 StateDirectory=chat-bot
 StateDirectoryMode=0700
+# Каталог кэша каталога моделей: /var/cache/chat-bot. systemd создаёт его и
+# размонтирует writable поверх ProtectSystem=strict — поэтому кэш переживает
+# рестарт (без этого ~/.cache отбивался бы ProtectHome=read-only с EROFS).
+CacheDirectory=chat-bot
+CacheDirectoryMode=0700
 
 # Песочница
 NoNewPrivileges=true

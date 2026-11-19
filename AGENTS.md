@@ -83,9 +83,14 @@ Bootstrap нового проекта: `agent-coder scaffold --project <name>`.
   ✅ `chat-bot` **есть** в `SERVICES` в `/usr/local/bin/botctl` (строка 5),
   так что `sudo botctl restart chat-bot` работает от root / из unit'а без
   `NoNewPrivileges`; проверка списка: `grep -n '^SERVICES' /usr/local/bin/botctl`.
-- Кэш каталога моделей: `WARNING model cache write failed ... '/home/botuser/.cache/chat_bot'`
-  при старте — ожидаемо (unit с `ProtectSystem=strict` / read-only ФС),
-  не ошибка: при каждом старте каталог тянется из API (`model catalog from API: N`).
+- Кэш каталога моделей: путь задаётся `MODELS_CACHE_DIR` (в unit'е —
+  `Environment=MODELS_CACHE_DIR=/var/cache/chat-bot` + `CacheDirectory=chat-bot`;
+  systemd создаёт каталог и монтирует writable поверх `ProtectSystem=strict`).
+  Пусто — XDG-дефолт `$XDG_CACHE_HOME/chat_bot` или `~/.cache/chat_bot`, что
+  **не работает в проде**: `ProtectHome=read-only` даёт `EROFS` на `mkdir`.
+  Признак рассинхрона: `WARNING model cache write failed ... (errno 30)`;
+  после фикса в логе `model catalog from cache: N` при недоступном API и
+  `model catalog source: ...` на старте.
 - Имена сессий: автоимя «Сессия N» (`state.auto_session_name`, первая —
   «Основная», занятые номера пропускаются), правка — `/rename [имя]`,
   `/rename` без аргумента, кнопка ✏️ в `/sessions` (`CB_SESSION_RENAME`);

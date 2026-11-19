@@ -83,3 +83,20 @@ def test_session_db_defaults_to_empty() -> None:
 def test_session_db_parsed_from_env() -> None:
     env = {**BASE_ENV, "SESSION_DB": "  /var/lib/chat-bot/sessions.db  "}
     assert Settings.from_env(env).session_db == "/var/lib/chat-bot/sessions.db"
+
+
+def test_models_cache_dir_defaults_to_empty() -> None:
+    """Пусто = XDG-дефолт; в unit'е путь задаётся явно (ProtectHome=read-only)."""
+    assert Settings.from_env(BASE_ENV).models_cache_dir == ""
+
+
+def test_models_cache_dir_parsed_from_env() -> None:
+    env = {**BASE_ENV, "MODELS_CACHE_DIR": "  /var/cache/chat-bot  "}
+    assert Settings.from_env(env).models_cache_dir == "/var/cache/chat-bot"
+
+
+def test_models_cache_ttl_must_be_positive() -> None:
+    with pytest.raises(ValueError, match="MODELS_CACHE_TTL"):
+        Settings.from_env({**BASE_ENV, "MODELS_CACHE_TTL": "0"})
+    with pytest.raises(ValueError, match="MODELS_CACHE_TTL"):
+        Settings.from_env({**BASE_ENV, "MODELS_CACHE_TTL": "24h"})

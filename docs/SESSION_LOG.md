@@ -93,3 +93,41 @@
   Первый запрос диалога: `cache_write > 0`, `cached = 0`. Второй — наоборот.
   Футер показывает оба поля, чтобы было видно, прогрет ли префикс.
 
+## Дополнение 2026-11-19 (2) — кэш каталога моделей: EROFS в песочнице
+
+### Симптом
+- На каждом старте (и раз в `MODELS_CACHE_TTL` ч):
+  `WARNING model_catalog: model cache write failed: [Errno 30]
+  Read-only file system: '/home/botuser/.cache/chat_bot'`.
+- `/home/botuser/.cache/chat_bot` не существовал: `mkdir` отбивался
+  `ProtectHome=read-only`, а не правами. Кэш не записывался **никогда**,
+  `load_from_cache()` всегда возвращал `False`.
+
+### Почему это важно
+- `catalog.source` (`fallback`/`cache`/`api`) нигде не читался — снаружи
+  не видно, откуда взят каталог.
+- При недоступном API на старте бот поднимался на статическом `MODELS` из
+  `models.py` вместо последнего снапшота. `context_window` оттуда попадает в
+  `summary_model_problem()` и в карточку модели (`keyboards.py`) — то есть
+  устаревшие числа показывались молча.
+
+### Исправлено (правильно, а не «через ReadWritePaths в home»)
+- `config.py`: `Settings.models_cache_dir` (`MODELS_CACHE_DIR`), пусто —
+  XDG-дефолт; `MODELS_CACHE_TTL` теперь валидируется как положительное число
+  (`_parse_positive_int`), раньше падало голым `ValueError` от `int()`.
+- `model_catalog.py`: `_resolve_cache_dir(configured)`; `init()` берёт путь из
+  настроек. Warning при неудачной записи дополнен каталогом и подсказкой про
+  `MODELS_CACHE_DIR`/`CacheDirectory=`.
+- `__main__.py`: после стартового `refresh()` в лог пишется
+  `model catalog source: api` (INFO) либо `source: fallback — работаем без
+  свежего каталога с API` (WARNING).
+- `deploy/chat-bot.service`: `CacheDirectory=chat-bot` +
+  `CacheDirectoryMode=0700` + `Environment=MODELS_CACHE_DIR=/var/cache/chat-bot`.
+  systemd создаёт `/var/cache/chat-bot` и монтирует writable поверх
+  `ProtectSystem=strict` — путь не расширяет запись в `$HOME`.
+- Тесты: 4 в `test_model_catalog.py` (явный путь, XDG-дефолт, сквозной
+  roundtrip, warning при неудаче) + 3 в `test_config.py`
+  (`models_cache_dir`, `MODELS_CACHE_TTL`). Тестов: 359 → 366.
+- Проверки: ruff, ruff format (55 файлов), mypy (20), pytest — 366 passed.
+
+

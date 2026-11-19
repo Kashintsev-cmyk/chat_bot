@@ -58,8 +58,8 @@
   `SessionStore.ensure_loaded()` (однократная подгрузка с диска), `save`/`forget`
   после каждого изменения, `SESSION_DB` в `config.py`. В эталонный unit
   добавлены `StateDirectory=chat-bot` + `ReadWritePaths=/var/lib/chat-bot`.
-  **Живой unit не обновлён** — см. §Инфраструктура; в журнале на каждой
-  итерации `persist отключён: Read-only file system`.
+  **Живой unit обновлён 2026-11-17** — см. §Инфраструктура; в журнале
+  `persist сессий включён: /var/lib/chat-bot/sessions.db`.
   Ключ — `chat_id` (`SessionStore` в `state.py`, `storage.py`): DM и группа
   больше не делят историю, а участники одной группы делят её между собой.
   Доступ при этом проверяется по `user_id` (`ALLOWED_USER_IDS`), см. P1.3.
@@ -197,11 +197,7 @@ forget` и `SessionStorage` работают с `chat_id`, миграция v1�
 
 ## Инфраструктура — todo для root
 
-- [ ] Добавить `chat-bot` в `SERVICES` в `/usr/local/bin/botctl`:
-      `sudo sed -i 's|^SERVICES="\(.*\)"$|SERVICES="\1 chat-bot"|' /usr/local/bin/botctl`
-      Причина: `botuser` имеет `NOPASSWD: botctl *` и docker read-only, но не
-      `sudo cp/sed/systemctl`. `chat-bot.service` живёт в systemd, но не в
-      `botctl`. До этого — только `pkill -9 -f "python -m chat_bot"` (Restart=on-failure).
+- [x] `chat-bot` в `SERVICES` в `/usr/local/bin/botctl` (строка 5, добавлен).
 - [x] Для N6/P1.3: `ReadWritePaths` в эталонном unit'е (`deploy/chat-bot.service`).
 - [x] Применено root'ом 2026-11-17: journal 10:07 `persist сессий включён:
       /var/lib/chat-bot/sessions.db`, каталог `0700 botuser:botuser`,
@@ -209,15 +205,14 @@ forget` и `SessionStorage` работают с `chat_id`, миграция v1�
       Добавлены `StateDirectory=chat-bot` + `StateDirectoryMode=0700` +
       `ReadWritePaths=/var/lib/chat-bot`. В `.env` нужен
       `SESSION_DB=/var/lib/chat-bot/sessions.db`.
-      **Осталось от root** — то же в `/etc/systemd/system/chat-bot.service`:
-      `sudo cp deploy/chat-bot.service /etc/systemd/system/chat-bot.service &&
-       sudo systemctl daemon-reload && sudo systemctl restart chat-bot`.
-      Без этого бот работает как раньше (в памяти) и пишет warning в журнал.
-      **Фактическое состояние на 2026-11-17:** в живом
-      `/etc/systemd/system/chat-bot.service` нет `StateDirectory`/`ReadWritePaths`
-      и нет `/var/lib/chat-bot`, поэтому journal на каждой итерации пишет
-      `persist отключён: Read-only file system`. Т.е. пункт **не выполнен**,
-      код готов — ждёт `sudo` от root.
+- [ ] **Кэш каталога моделей (2026-11-19).** В `deploy/chat-bot.service` добавлены
+      `CacheDirectory=chat-bot` + `CacheDirectoryMode=0700` +
+      `Environment=MODELS_CACHE_DIR=/var/cache/chat-bot`; в коде —
+      `Settings.models_cache_dir` (`MODELS_CACHE_DIR`) и warning с подсказкой
+      при неудачной записи. Причина: `ProtectHome=read-only` делает
+      `~/.cache/chat_bot` недоступным на запись (`EROFS`), кэш never saved —
+      при недоступном API на старте бот поднимался на статическом `models.MODELS`.
+      **Осталось от root:** применить живой unit, команды — в отчёте сессии.
 
 ## Отложено
 

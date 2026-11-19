@@ -25,8 +25,9 @@ def main() -> None:
         raise SystemExit(f"Ошибка конфигурации: {exc}") from exc
     try:
         catalog.init(settings)
+        refreshed = False
         try:
-            asyncio.run(
+            refreshed = asyncio.run(
                 catalog.refresh(
                     settings.routerai_base_url,
                     settings.routerai_api_key,
@@ -35,6 +36,15 @@ def main() -> None:
         except Exception as exc:  # noqa: BLE001 — старт важнее
             logging.getLogger(__name__).warning(
                 "catalog refresh on startup failed: %s", exc
+            )
+        # Источник каталога виден только в логе: при неудачном refresh важно
+        # знать, что бот поднялся на статическом fallback из models.py.
+        if refreshed:
+            logging.getLogger(__name__).info("model catalog source: api")
+        else:
+            logging.getLogger(__name__).warning(
+                "model catalog source: %s — работаем без свежего каталога с API",
+                catalog.source,
             )
 
         asyncio.run(run_bot(settings))
