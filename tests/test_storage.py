@@ -72,6 +72,40 @@ def test_dump_roundtrips_compression_summary() -> None:
     assert restored.summary == "краткое резюме"
 
 
+def test_dump_roundtrips_last_input_tokens() -> None:
+    """usage прошлого запроса переживает рестарт — триггер не падает на эвристику."""
+    state = CompressionState(summary="")
+    raw = dump(_settings(), [], state, 56_000, 23_000)
+    restored = restore(raw, _settings(), 40)
+    assert restored is not None
+    assert restored.last_input_tokens == 56_000
+    assert restored.last_estimate_tokens == 23_000
+
+
+def test_dump_defaults_last_tokens_to_zero() -> None:
+    restored = restore(_dump(), _settings(), 40)
+    assert restored is not None
+    assert restored.last_input_tokens == 0
+    assert restored.last_estimate_tokens == 0
+
+
+def test_restore_ignores_broken_last_tokens() -> None:
+    """Мусор и отрицательные значения не должны ломать восстановление."""
+    raw = _dump().replace('"last_input_tokens": 0', '"last_input_tokens": -5')
+    restored = restore(raw, _settings(), 40)
+    assert restored is not None
+    assert restored.last_input_tokens == 0
+
+
+def test_restore_ignores_non_numeric_last_tokens() -> None:
+    raw = _dump().replace(
+        '"last_estimate_tokens": 0', '"last_estimate_tokens": "много"'
+    )
+    restored = restore(raw, _settings(), 40)
+    assert restored is not None
+    assert restored.last_estimate_tokens == 0
+
+
 def test_restore_rejects_broken_json() -> None:
     assert restore("{не json", _settings(), 40) is None
 
@@ -280,6 +314,23 @@ async def test_ensure_loaded_restores_session_after_restart(tmp_path: Path) -> N
     assert restored.settings.system == "по-русски"
     assert [m.content for m in restored.history] == ["вопрос", "ответ"]
     assert restored.compression.summary == "сводка"
+
+
+@pytest.mark.asyncio
+async def test_last_tokens_survive_restart(tmp_path: Path) -> None:
+    """Факт usage пишется в payload v3 и читается обратно в сессию."""
+    path = tmp_path / "sessions.db"
+    store = SessionStore(_settings(), max_history=40, storage=SessionStorage(path))
+    session = await store.ensure_loaded(6)
+    session.add("user", "вопрос", 40)
+    session.last_input_tokens = 56_000
+    session.last_estimate_tokens = 23_000
+    await store.save(6, session)
+
+    fresh = SessionStore(_settings(), max_history=40, storage=SessionStorage(path))
+    restored = await fresh.ensure_loaded(6)
+    assert restored.last_input_tokens == 56_000
+    assert restored.last_estimate_tokens == 23_000
 
 
 @pytest.mark.asyncio

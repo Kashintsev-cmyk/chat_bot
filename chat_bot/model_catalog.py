@@ -107,11 +107,23 @@ class ModelCatalog:
             payload = json.loads(raw)
         except (ValueError, TypeError):
             return False
+        version = payload.get("_version")
+        if version != _CACHE_VERSION:
+            logger.info(
+                "model cache version mismatch: %s != %d", version, _CACHE_VERSION
+            )
+            return False
         loaded_at = payload.get("_loaded_at", 0)
+        if not isinstance(loaded_at, (int, float)) or isinstance(loaded_at, bool):
+            logger.warning("model cache without _loaded_at — игнорирую")
+            return False
         if time.time() - loaded_at > self._cache_ttl_hours * 3600:
             logger.info("model cache stale (>%dh)", self._cache_ttl_hours)
             return False
-        raw_models = payload.get("models") or {}
+        raw_models = payload.get("models")
+        if not isinstance(raw_models, dict):
+            logger.warning("model cache без словаря models — игнорирую")
+            return False
         try:
             parsed = {
                 mid: _modelinfo_from_dict(data)

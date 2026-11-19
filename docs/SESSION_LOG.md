@@ -58,3 +58,38 @@
 - P1: суточный ₽-лимит на пользователя.
 - P2: streaming SSE, web_search tool-loop.
 
+## Дополнение 2026-11-19 — надёжность сжатия, кэш-метрики
+
+### chat_bot
+- `chat_bot/history_archive.py` (новый) — JSONL-архив выброшенных при сжатии
+  сообщений: `<каталог SESSION_DB>/archive/<chat_id>-<session_id>.jsonl`,
+  только дописывание. `archive_dir`/`archive_path`/`append_messages`/`load`/
+  `delete`; все OSError ловятся и логируются — сжатие от архива не зависит.
+- `compression.py`:
+  - `Archiver` + `archive=` kwarg в `compress()`; `_archive_old()` отдаёт
+    выброшенную часть, исходный `old` запоминается до PTL-урезаний — в архив
+    идёт полный текст.
+  - `summary_model_problem()` + `SUMMARY_MIN_CONTEXT_RATIO=1.25`: окно
+    суммаризатора должно быть ≥1.25× порога сжатия, иначе живое сжатие
+    упирается в context-length (видно только в рантайме).
+- `bot.py`: `_archive_dir` из `SESSION_DB`, archive-колбэк в `_maybe_compress`,
+  `_forget_archive` при `/reset`, `/new` и удалении сессии; стартовый warning
+  `summary_model_problem()`.
+- `llm.py`: `Completion.cache_write_tokens`, `_read_usage` → 6 значений
+  (cache_write из `prompt_tokens_details.cache_write_tokens`). Футер:
+  `[· write N]` при `> 0`.
+- `model_catalog.py`: `load_from_cache` проверяет `_version`, тип `_loaded_at`
+  и что `models` — словарь; битый кэш игнорируется с warning'ом вместо
+  падения.
+- `storage.py`: `_non_negative_int()` санитайзер `last_input_tokens` /
+  `last_estimate_tokens` при `restore` (bool и мусор из payload → 0).
+- Тесты: `tests/test_history_archive.py` (20) + дополнения в
+  `test_compression.py`, `test_footer.py`, `test_llm_errors.py`,
+  `test_model_catalog.py`, `test_storage.py`.
+- Проверки: ruff, ruff format, mypy, pytest — 359 passed.
+
+### Probe-факт по кэшу (RouterAI)
+- `prompt_tokens_details` содержит и `cached_tokens`, и `cache_write_tokens`.
+  Первый запрос диалога: `cache_write > 0`, `cached = 0`. Второй — наоборот.
+  Футер показывает оба поля, чтобы было видно, прогрет ли префикс.
+

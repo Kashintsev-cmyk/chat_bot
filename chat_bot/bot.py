@@ -19,9 +19,9 @@ from aiogram.types import (
     Message,
 )
 
+from chat_bot import history_archive, texts
 from chat_bot import keyboards as kb
-from chat_bot import texts
-from chat_bot.compression import compress, estimate_tokens
+from chat_bot.compression import compress, estimate_tokens, summary_model_problem
 from chat_bot.config import Settings
 from chat_bot.documents import (
     DocumentError,
@@ -95,6 +95,9 @@ class BotApp:
         self.settings = settings
         self.store = store
         self.llm = llm
+        # Архив сжатой истории лежит рядом с базой сессий. Нет базы — нет и
+        # архива: каталог выводится из SESSION_DB (см. history_archive).
+        self._archive_dir = history_archive.archive_dir(settings.session_db)
 
     def _allowed(self, user_id: int | None) -> bool:
         if not self.settings.allowed_user_ids:
@@ -306,6 +309,7 @@ class BotApp:
             async with session.lock:
                 session.reset_settings()
                 session.reset_history()
+            self._forget_archive(chat_id, self.store.active_id(chat_id))
             await self.store.save(chat_id, session)
             await message.answer(
                 "↩️ Настройки сброшены к значениям по умолчанию, история очищена.",
@@ -545,7 +549,7 @@ class BotApp:
                     sticky_id = self.store.active_id(chat_id)
             try:
                 if s.compression_on:
-                    await self._maybe_compress(session)
+                    await self._maybe_compress(session, chat_id, sticky_id)
                 _strip_unusable_images(session.history, s.model)
                 completion, session.history = await complete_with_ptl_retry(
                     self.llm,
@@ -579,11 +583,13 @@ class BotApp:
                 session.last_estimate_tokens = estimate_tokens(session.history)
                 cache_share = completion.cache_read_tokens / completion.input_tokens
                 logger.info(
-                    "usage: model=%s in=%d cache_read=%d (%.0f%%) out=%d",
+                    "usage: model=%s in=%d cache_read=%d (%.0f%%) cache_write=%d "
+                    "out=%d",
                     s.model,
                     completion.input_tokens,
                     completion.cache_read_tokens,
                     cache_share * 100,
+                    completion.cache_write_tokens,
                     completion.output_tokens,
                 )
             session.add("assistant", completion.text, self.store.max_history)
@@ -595,8 +601,14 @@ class BotApp:
             await self.store.save(chat_id, session)
         await _send_answer(message, answer, footer)
 
-    async def _maybe_compress(self, session: Session) -> None:
-        """Сжать историю перед запросом, если она стала длинной."""
+    async def _maybe_compress(
+        self, session: Session, chat_id: int | None = None, session_id: str = ""
+    ) -> None:
+        """Сжать историю перед запросом, если она стала длинной.
+
+        `chat_id`/`session_id` — ключ архива выброшенных сообщений. Без них
+        сжатие работает как раньше, просто старая часть исчезает.
+        """
         s = session.settings
 
         async def summarize(
@@ -606,6 +618,15 @@ class BotApp:
                 model=model, messages=messages, max_tokens=max_tokens
             )
             return result.text
+
+        def archive(messages: list[ChatMessage]) -> int:
+            """Дописать выброшенную часть в JSONL-архив сессии."""
+            if chat_id is None or not session_id:
+                return 0
+            return history_archive.append_messages(
+                history_archive.archive_path(self._archive_dir, chat_id, session_id),
+                [{"role": m.role, "content": m.content} for m in messages],
+            )
 
         session.compression.tick()
         threshold = _long_context_threshold(session)
@@ -630,6 +651,7 @@ class BotApp:
             long_context_threshold=threshold,
             last_input_tokens=session.last_input_tokens,
             last_estimate_tokens=session.last_estimate_tokens,
+            archive=archive,
         )
         if recent is not None:
             logger.info(
@@ -642,6 +664,12 @@ class BotApp:
             # Следующий триггер посчитает заново от факта нового запроса.
             session.last_input_tokens = 0
             session.last_estimate_tokens = 0
+
+    def _forget_archive(self, chat_id: int, session_id: str) -> None:
+        """Удалить архив сессии: сессию удалили, архив к ней больше не нужен."""
+        path = history_archive.archive_path(self._archive_dir, chat_id, session_id)
+        if history_archive.delete(path):
+            logger.info("архив сессии %s удалён", session_id)
 
     # --- меню ----------------------------------------------------------------
 
@@ -723,6 +751,7 @@ class BotApp:
             if result != DELETE_OK:
                 await callback.answer("Сессия не найдена.", show_alert=True)
                 return
+            self._forget_archive(chat_id, session_id)
             await self.store.save(chat_id, self.store.get(chat_id))
             await callback.answer(f"Сессия «{name}» удалена.")
             await self._show_sessions(msg, chat_id, callback)
@@ -889,6 +918,7 @@ class BotApp:
         elif data == kb.CB_HISTORY_CLEAR:
             async with session.lock:
                 session.reset_history()
+            self._forget_archive(chat_id, self.store.active_id(chat_id))
             await callback.answer("История очищена.")
             await show(
                 self._main_text(session),
@@ -905,6 +935,7 @@ class BotApp:
             async with session.lock:
                 session.reset_settings()
                 session.reset_history()
+            self._forget_archive(chat_id, self.store.active_id(chat_id))
             await show(
                 self._main_text(session),
                 kb.main_menu_keyboard(get_model(session.settings.model)),
@@ -1049,8 +1080,9 @@ def _long_context_threshold(session: Session) -> int:
 def _cost_footer(model: str, completion: Completion) -> str:
     """Строка со стоимостью под ответом — blockquote, как render_usage в agent-coder.
 
-    Формат: <blockquote>💰 in X / out Y [· 🧠 Z] [· cache C] · N.NN₽</blockquote>.
+    Формат: <blockquote>💰 in X / out Y [· 🧠 Z] [· cache C] [· write W] · N.NN₽</blockquote>.
     Пусто, если стоимость неизвестна (ни completion.cost, ни estimate_cost).
+    cache — прочитано из префиксного кэша, write — записано в него (прогрев).
     """
     cost = completion.cost
     if cost is None:
@@ -1062,6 +1094,8 @@ def _cost_footer(model: str, completion: Completion) -> str:
         parts.append(f"🧠 {completion.reasoning_tokens}")
     if completion.cache_read_tokens > 0:
         parts.append(f"cache {completion.cache_read_tokens}")
+    if completion.cache_write_tokens > 0:
+        parts.append(f"write {completion.cache_write_tokens}")
     return f"\n\n<blockquote>💰 {' / '.join(parts)} · {cost:.2f}₽</blockquote>"
 
 
@@ -1143,6 +1177,11 @@ async def run_bot(settings: Settings) -> None:
             "persist сессий выключен (SESSION_DB=%r) — история живёт только в памяти",
             settings.session_db,
         )
+    # Пригодность суммаризатора проверяем на старте: иначе узнаем о ней
+    # только по фейлам сжатия и cooldown'у в рантайме.
+    problem = summary_model_problem(settings.summary_model)
+    if problem is not None:
+        logger.warning("сжатие истории может не работать: %s", problem)
     store = SessionStore(
         defaults=defaults,
         max_history=settings.max_history,

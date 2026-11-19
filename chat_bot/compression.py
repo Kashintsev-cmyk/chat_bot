@@ -33,6 +33,12 @@ _PTL_DROP_FRACTION = 0.2
 _MAX_FAIL_STREAK = 2
 _COOLDOWN_TURNS = 5  # сколько ходов пропускать сжатие после серии ошибок
 
+# Зазор между окном суммаризатора и порогом сжатия (как
+# SUMMARY_MIN_CONTEXT_RATIO в agent-coder/agent/compression.py). При <1.25
+# old-блок вплотную подходит к контексту суммаризатора, и живое сжатие
+# падает в ContextLengthError — это видно не на старте, а в рантайме.
+SUMMARY_MIN_CONTEXT_RATIO = 1.25
+
 SUMMARY_SYSTEM = (
     "Ты сжимаешь историю диалога. Сохрани факты, решения, имена, числа, "
     "пути и незавершённые задачи. Пиши кратко, по-русски, без вступлений."
@@ -40,6 +46,12 @@ SUMMARY_SYSTEM = (
 
 # Сигнатура: (model, messages, max_tokens) -> текст ответа.
 Summarizer = Callable[[str, list[dict[str, str]], int], Awaitable[str]]
+
+# Сигнатура: (выброшенные сообщения) -> сколько записано (0 — не удалось).
+# Сжатие выбрасывает старые сообщения безвозвратно, поэтому вызывающий может
+# передать сюда архиватор (см. chat_bot/history_archive.py). Модуль про пути
+# и файлы ничего не знает — только отдаёт список.
+Archiver = Callable[[list[Message]], int]
 
 
 @dataclass
@@ -195,6 +207,7 @@ async def compress(
     long_context_threshold: int = 100_000,
     last_input_tokens: int = 0,
     last_estimate_tokens: int = 0,
+    archive: Archiver | None = None,
 ) -> list[Message] | None:
     """Сжать историю. Возвращает новый список сообщений или None, если не сжато.
 
@@ -204,6 +217,9 @@ async def compress(
     приближении к порогу long_context_threshold основной модели (0.25 * threshold).
     Считается от факта usage провайдера, если он известен (см. effective_tokens).
     PTL-retry ниже — уже про переполнение контекста САМОГО суммаризатора.
+
+    `archive` (необязательный) получает выброшенную часть диалога: сжатие
+    само её не сохраняет, и без архивара детали исчезают навсегда.
     """
     if state.cooldown > 0:
         logger.info(
@@ -227,6 +243,9 @@ async def compress(
     old = history[:cut]
     recent = history[cut:]
     previous = state.summary
+    # Оригинал до PTL-урезаний: в архив должен попасть полный текст, иначе
+    # архив теряет ровно тот кусок, ради которого его и завели.
+    oldest = old
 
     for attempt in range(PTL_MAX_RETRIES + 1):
         prompt_body = _transcript(old)
@@ -252,10 +271,24 @@ async def compress(
         state.fail_streak = 0
         state.last_error = ""
         state.stats.append(f"сжато {len(history)}→{len(recent) + 1}")
+        _archive_old(archive, oldest)
         return recent
 
     _register_failure(state, "контекст суммаризатора переполнен")
     return None
+
+
+def _archive_old(archive: Archiver | None, old: list[Message]) -> None:
+    """Отдать выброшенную часть архивару. Его ошибки сжатие не отменяют."""
+    if archive is None or not old:
+        return
+    try:
+        archived = archive(old)
+    except Exception:
+        logger.exception("history archive failed")
+        return
+    if archived:
+        logger.info("compression: %d сообщений заархивировано", archived)
 
 
 def _register_failure(state: CompressionState, error: str) -> None:
@@ -265,6 +298,42 @@ def _register_failure(state: CompressionState, error: str) -> None:
     if state.fail_streak >= _MAX_FAIL_STREAK:
         state.cooldown = _COOLDOWN_TURNS
         state.fail_streak = 0
+
+
+def summary_model_problem(
+    summary_model: str,
+    *,
+    threshold: int | None = None,
+) -> str | None:
+    """Почему суммаризатор непригоден при текущем пороге сжатия.
+
+    None — всё в порядке. Иначе — текст проблемы для лога на старте.
+    Проверяем то, что реально ломает сжатие в рантайме: неизвестная модель
+    (нулевой context → платное сжатие не считается и не диагностируется)
+    и нехватка окна под сжимаемый блок. Триггер срабатывает при
+    `long_context_threshold * _COMPRESS_TRIGGER_RATIO`, поэтому окно
+    суммаризатора должно быть заметно больше (см. SUMMARY_MIN_CONTEXT_RATIO).
+    Логика повторяет agent-coder/agent/compression.py:summary_model_problem.
+    """
+    from chat_bot.model_catalog import catalog
+    from chat_bot.models import get_model
+
+    info = catalog.get(summary_model) or get_model(summary_model)
+    context = info.capabilities.context_window if info is not None else 0
+    if context <= 0:
+        return (
+            f"SUMMARY_MODEL={summary_model!r} неизвестен: нет context — "
+            "сжатие истории работать не будет"
+        )
+    limit = threshold if threshold is not None else 100_000 * _COMPRESS_TRIGGER_RATIO
+    need = int(limit * SUMMARY_MIN_CONTEXT_RATIO)
+    if context < need:
+        return (
+            f"SUMMARY_MODEL={summary_model!r}: context={context}, а порог сжатия "
+            f"{int(limit)} требует минимум {need} (×{SUMMARY_MIN_CONTEXT_RATIO}) — "
+            "сжатие упрётся в context-length"
+        )
+    return None
 
 
 def build_context(

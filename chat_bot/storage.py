@@ -4,7 +4,9 @@
 (`pkill -9 -f "python -m chat_bot"`, `systemctl restart`) история диалога и
 сводка компрессии исчезали — пользователь возвращался в пустую сессию.
 
-Что храним: настройки, историю (роль + текст), сводку компрессии.
+Что храним: настройки, историю (роль + текст), сводку компрессии и замеры
+usage предыдущего запроса (`last_input_tokens`/`last_estimate_tokens`) —
+по ним триггер сжатия считает реальный размер контекста, а не эвристику.
 Чего НЕ храним: base64-картинки. Одно фото — мегабайты, а в истории они
 живут только до перезапуска (см. `messages.MAX_IMAGE_MESSAGES`). После
 рестарта у сообщения остаётся текст с пометкой о приложенном изображении.
@@ -65,6 +67,8 @@ def dump_chat(chat: ChatSessions) -> str:
                         item.session.settings,
                         item.session.history,
                         item.session.compression,
+                        item.session.last_input_tokens,
+                        item.session.last_estimate_tokens,
                     )
                 ),
             }
@@ -105,6 +109,8 @@ def restore_chat(
         )
         item.session.history = restored.history
         item.session.compression.summary = restored.summary
+        item.session.last_input_tokens = restored.last_input_tokens
+        item.session.last_estimate_tokens = restored.last_estimate_tokens
         return ChatSessions([item], item.id)
 
     if payload.get("v") != CHAT_SCHEMA_VERSION or not isinstance(
@@ -122,6 +128,8 @@ def restore_chat(
         session = Session(settings=restored.settings, defaults=defaults)
         session.history = restored.history
         session.compression.summary = restored.summary
+        session.last_input_tokens = restored.last_input_tokens
+        session.last_estimate_tokens = restored.last_estimate_tokens
         session_id = entry.get("id")
         name = entry.get("name")
         items.append(
@@ -149,10 +157,18 @@ class RestoredSession:
     settings: UserSettings
     history: list[Message]
     summary: str
+    # Замеры прошлого запроса: без них после рестарта триггер сжатия падает
+    # на эвристику len/3 и недооценивает контекст в 2-3 раза (см. compression).
+    last_input_tokens: int = 0
+    last_estimate_tokens: int = 0
 
 
 def dump(
-    settings: UserSettings, history: list[Message], compression: CompressionState
+    settings: UserSettings,
+    history: list[Message],
+    compression: CompressionState,
+    last_input_tokens: int = 0,
+    last_estimate_tokens: int = 0,
 ) -> str:
     """Сериализовать сессию в JSON. Картинки отбрасываются — см. docstring модуля."""
     payload: dict[str, Any] = {
@@ -167,6 +183,10 @@ def dump(
             "keep_recent": settings.keep_recent,
         },
         "summary": compression.summary,
+        # usage основного запроса: переживает рестарт, чтобы триггер сжатия
+        # не пересчитывался от чистой эвристики (как в agent-coder).
+        "last_input_tokens": last_input_tokens,
+        "last_estimate_tokens": last_estimate_tokens,
         "history": [
             {"role": m.role, "content": m.content}
             for m in history
@@ -242,11 +262,22 @@ def restore(
         history = history[-max_history:]
 
     summary = payload.get("summary")
+    last_input = payload.get("last_input_tokens")
+    last_estimate = payload.get("last_estimate_tokens")
     return RestoredSession(
         settings=settings,
         history=history,
         summary=summary if isinstance(summary, str) else "",
+        last_input_tokens=_non_negative_int(last_input),
+        last_estimate_tokens=_non_negative_int(last_estimate),
     )
+
+
+def _non_negative_int(value: Any) -> int:
+    """Целое >= 0 из payload; bool и мусор — 0."""
+    if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+        return value
+    return 0
 
 
 class SessionStorage:

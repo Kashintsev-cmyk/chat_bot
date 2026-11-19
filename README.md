@@ -35,7 +35,9 @@ capability-реестр — `chat_bot/models.py`).
   (см. §Известные ограничения)
 - Сжатие истории: когда диалог становится длинным, старая часть суммаризуется
   моделью `SUMMARY_MODEL`; при повторных неудачах сжатие временно отключается
-  (cooldown), чтобы не ломать диалог
+  (cooldown), чтобы не ломать диалог. Выброшенные сообщения дописываются в
+  JSONL-архив `archive/<chat_id>-<session_id>.jsonl` рядом с `SESSION_DB`
+  (`chat_bot/history_archive.py`) — сводка теряет детали, архив их сохраняет
 - Жёсткий потолок истории `MAX_HISTORY` сообщений: сверх него старое отбрасывается
 - Длинные ответы делятся на части по лимиту Telegram (4096 символов)
 - Ограничение доступа по `ALLOWED_USER_IDS`
@@ -71,17 +73,40 @@ capability-реестр — `chat_bot/models.py`).
 Под каждым ответом модели — строка в `<blockquote>` (серый блок в Telegram):
 
 ```
-💰 in 1240 / out 380 [· 🧠 205] [· cache 900] · 0.42₽
+💰 in 1240 / out 380 [· 🧠 205] [· cache 900] [· write 1200] · 0.42₽
 ```
 
 - `in` / `out` — токены промпта и ответа (из `usage` RouterAI).
 - `🧠` — reasoning_tokens, только если > 0 (Claude через RouterAI отдаёт 0 —
   тогда блок не показывается; см. §Известные ограничения).
-- `cache` — cached_tokens, если провайдер вернул (prompt caching).
+- `cache` — cached_tokens (чтение из префиксного кэша), если провайдер вернул
+  (prompt caching).
+- `write` — cache_write_tokens (запись в префиксный кэш, прогрев префикса).
+  Первый запрос диалога даёт `write > 0` и `cache = 0`, второй — наоборот.
+  RouterAI кладёт оба поля в `prompt_tokens_details`.
 - `₽` — стоимость: `usage.cost` от RouterAI, fallback — `pricing.estimate_cost`.
 
 Стиль — как `render_usage` в agent-coder (blockquote + компактные `in / out`).
 Реализация: `_cost_footer` в `chat_bot/bot.py`.
+
+## Архив сжатой истории
+
+`compression.compress()` заменяет старую часть диалога сводкой — детали
+(номера, пути, имена) теряются безвозвратно. Поэтому перед заменой выброшенные
+сообщения дописываются в
+`<каталог SESSION_DB>/archive/<chat_id>-<session_id>.jsonl` — одна JSON-строка
+на сообщение, файл только дописывается (`chat_bot/history_archive.py`).
+
+- Архив включается вместе с персистом: каталог выводится из `SESSION_DB`.
+  Пустой `SESSION_DB` — архив выключен, сжатие работает как раньше.
+- В архив попадает полный текст до PTL-урезаний: `compress()` запоминает
+  исходный `old` и архивирует его, а не усечённый ретраями вариант.
+- Ошибка записи не отменяет сжатие: сбой архива логируется как warning,
+  рабочий ход пользователя не теряется.
+- `/reset`, `/new` и удаление сессии чистят архив этой сессии
+  (`BotApp._forget_archive`).
+- Инструментов поиска по архиву в боте нет (в отличие от `search_history`
+  в agent-coder) — это страховка и материал для разбора инцидентов.
 
 ## Установка
 
@@ -106,7 +131,7 @@ capability-реестр — `chat_bot/models.py`).
 | `COMPRESSION_ON` | сжатие истории по умолчанию (`1`/`0`) | `1` |
 | `KEEP_RECENT` | сообщений без сжатия по умолчанию | `6` |
 | `MAX_HISTORY` | жёсткий потолок истории, сообщений | `40` |
-| `SESSION_DB` | путь к SQLite-файлу сессий; пусто = только память | пусто |
+| `SESSION_DB` | путь к SQLite-файлу сессий; пусто = только память (и без архива) | пусто |
 | `ALLOWED_USER_IDS` | id через запятую; пусто = доступ всем | пусто |
 
 ## Запуск
@@ -152,6 +177,7 @@ capability-реестр — `chat_bot/models.py`).
       compression.py  # split_point, should_compress, compress (retry + cooldown), build_context
       config.py       # Settings.from_env с валидацией
       formatting.py   # разбиение длинных ответов под лимит Telegram
+      history_archive.py # JSONL-архив выброшенных сжатием сообщений (рядом с SESSION_DB)
       images.py       # загрузка и подготовка картинок под vision-модели
       documents.py    # проверка документных вложений и RouterAI file parts
       keyboards.py    # меню /settings, tier-подменю моделей, стартовое меню
@@ -174,6 +200,10 @@ capability-реестр — `chat_bot/models.py`).
   с `StateDirectory`/`ReadWritePaths`; иначе хранятся в памяти и теряются после
   перезапуска (в журнале — `persist отключён: …`). На текущей машине живой unit
   ещё не обновлён — см. `docs/PLAN.md` §Инфраструктура.
+- Архив сжатой истории пишется в `<каталог SESSION_DB>/archive/`, поэтому
+  требует того же `ReadWritePaths`, что и сама база. Неписабельный каталог —
+  не ошибка: `history_archive.append_messages` вернёт 0 и залогирует warning,
+  сжатие пройдёт без архива.
 - Документы принимаются только из whitelist в `chat_bot/documents.py`, максимум 10 МБ:
   PDF, DOCX/XLSX/PPTX и UTF-8 текстовые форматы (MD/Markdown, TXT, JSON/NDJSON/JSONL,
   CSV/TSV, XML, HTML/HTM, SVG, YAML/YML, PY, SQL, SH). Архивы ZIP, бинарные форматы

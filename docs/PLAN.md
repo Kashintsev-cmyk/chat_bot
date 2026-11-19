@@ -2,8 +2,8 @@
 
 Источник правды по статусу. Обновлять при закрытии/открытии шага.
 Стиль: docs/STYLE.md (v1) + docs/STYLE_EXAMPLES.md.
-Последнее обновление: 2026-11-17 (сверка плана с кодом после `1b653ad`; N1 уточнён,
-ссылки на строки актуализированы, P0.0 приведён в соответствие с фактом).
+Последнее обновление: 2026-11-19 (N10: архив сжатой истории + надёжность
+сжатия, cache_write в футере; сверка плана с кодом после `b1ed39a`).
 
 ## Найдено при ревизии 2026-11-17
 
@@ -126,11 +126,29 @@
 
 ### Футер ответа (958a446)
 - [x] blockquote-стиль как render_usage в agent-coder:
-      `<blockquote>💰 in X / out Y [· 🧠 Z] [· cache C] · N.NN₽</blockquote>`
+      `<blockquote>💰 in X / out Y [· 🧠 Z] [· cache C] [· write W] · N.NN₽</blockquote>`
 - [x] Completion + cache_read_tokens (prompt_tokens_details.cached_tokens)
+- [x] Completion + cache_write_tokens (prompt_tokens_details.cache_write_tokens)
+      — видно, прогрет ли префикс (2026-11-19)
 - [x] _send_answer больше не эскейпит footer через html.escape
 - [ ] N7 «футер отвечено X» (model name) — не входит; P1.4 (fallback)
       реально нужна для отличия fallback-ответа
+
+### N10 — сжатие теряло детали безвозвратно (закрыт 2026-11-19)
+- [x] M10.1 `chat_bot/history_archive.py`: JSONL-архив выброшенных сообщений
+      в `<каталог SESSION_DB>/archive/<chat_id>-<session_id>.jsonl`
+- [x] M10.2 `compression.py`: `Archiver`, `archive=` kwarg, `_archive_old()`;
+      архивируется исходный `old` (до PTL-урезаний)
+- [x] M10.3 `bot.py`: `_archive_dir`, archive-колбэк в `_maybe_compress`,
+      `_forget_archive` при `/reset`/`/new`/удалении сессии
+- [x] M10.4 `summary_model_problem()` + `SUMMARY_MIN_CONTEXT_RATIO=1.25`,
+      warning на старте: суммаризатор с малым окном ломает сжатие в рантайме
+- [x] M10.5 тесты: `tests/test_history_archive.py`, дополнения в
+      `test_compression.py`
+- [x] M10.6 `storage.py`: `_non_negative_int()` для `last_*_tokens` при restore
+- [x] M10.7 `model_catalog.py`: валидация кэша (`_version`, `_loaded_at`, `models`)
+- ⚠️ остаток: инструмента поиска по архиву (`search_history`) в боте нет —
+      архив читается только руками. Если понадобится, это отдельная фича.
 
 ## Открыто
 

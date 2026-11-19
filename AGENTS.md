@@ -95,6 +95,13 @@ Bootstrap нового проекта: `agent-coder scaffold --project <name>`.
 - Параметры моделей/сжатия — per-user (`chat_bot/settings.py`); дефолты — env
   `DEFAULT_MODEL` / `SUMMARY_MODEL` / `MAX_TOKENS` / `COMPRESSION_ON` /
   `KEEP_RECENT` / `MAX_HISTORY`.
+- Архив сжатой истории: `chat_bot/history_archive.py` пишет выброшенные при
+  сжатии сообщения в `<каталог SESSION_DB>/archive/<chat_id>-<session_id>.jsonl`.
+  Выключен при пустом `SESSION_DB`. `/reset`, `/new` и удаление сессии чистят
+  архив (`BotApp._forget_archive`). Поиска по архиву в боте нет.
+- `SUMMARY_MIN_CONTEXT_RATIO=1.25` в `compression.py`: окно суммаризатора
+  должно быть ≥1.25× порога сжатия, иначе живое сжатие падает в
+  context-length. Проверка на старте — `summary_model_problem()`, warning в лог.
 - `/start` здоровается по имени: `texts.start_text(model, history, user_name)`
   берёт `message.from_user.first_name`, экранирует и подставляет
   «Привет, <имя>!»; при пустом имени — нейтральное «Привет!». Имя приходит

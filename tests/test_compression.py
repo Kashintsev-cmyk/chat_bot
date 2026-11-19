@@ -278,7 +278,169 @@ def test_should_compress_uses_provider_fact():
     )
 
 
-# ---------- P1.1b: публичный drop_oldest_rounds ----------
+# ---------- P2: архив выброшенной части ----------
+
+
+async def test_compress_archives_full_old_block() -> None:
+    """Архивар получает ровно выброшенную часть — и до всяких PTL-урезаний."""
+    history = _dialog(8)
+    state = CompressionState()
+    seen: list[list[str]] = []
+
+    async def fake(model: str, msgs: list[dict[str, str]], mt: int) -> str:
+        return "сводка"
+
+    def archive(messages: list[Message]) -> int:
+        seen.append([m.content for m in messages])
+        return len(messages)
+
+    result = await compress(
+        state,
+        history,
+        keep_recent=4,
+        summary_model="m",
+        summarize=fake,
+        long_context_threshold=0,
+        archive=archive,
+    )
+    assert result is not None
+    # Архив — ровно выброшенная часть, а не recent.
+    assert seen[0] == [m.content for m in history[: len(history) - len(result)]]
+    assert len(seen[0]) == len(history) - len(result)
+
+
+async def test_compress_archives_original_before_ptl_drop() -> None:
+    """PTL-retry урезает prompt суммаризатора, но в архив идёт полный old-блок."""
+    history = _dialog(12)
+    state = CompressionState()
+    archived: list[int] = []
+    attempts = 0
+
+    async def fake(model: str, msgs: list[dict[str, str]], mt: int) -> str:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise ContextLengthError("maximum context length exceeded")
+        return "ok"
+
+    def archive(messages: list[Message]) -> int:
+        archived.append(len(messages))
+        return len(messages)
+
+    result = await compress(
+        state,
+        history,
+        keep_recent=4,
+        summary_model="m",
+        summarize=fake,
+        long_context_threshold=0,
+        archive=archive,
+    )
+    assert result is not None
+    assert attempts == 2
+    assert archived == [len(history) - len(result)]
+
+
+async def test_compress_archive_failure_does_not_break_result() -> None:
+    """Ошибка архивара — лог, но сжатие состоялось."""
+    history = _dialog(8)
+    state = CompressionState()
+
+    async def fake(model: str, msgs: list[dict[str, str]], mt: int) -> str:
+        return "сводка"
+
+    def boom(messages: list[Message]) -> int:
+        raise RuntimeError("архив сломан")
+
+    result = await compress(
+        state,
+        history,
+        keep_recent=4,
+        summary_model="m",
+        summarize=fake,
+        long_context_threshold=0,
+        archive=boom,
+    )
+    assert result is not None
+    assert state.summary == "сводка"
+
+
+async def test_compress_without_archive_still_works() -> None:
+    history = _dialog(8)
+    state = CompressionState()
+
+    async def fake(model: str, msgs: list[dict[str, str]], mt: int) -> str:
+        return "сводка"
+
+    assert (
+        await compress(
+            state,
+            history,
+            keep_recent=4,
+            summary_model="m",
+            summarize=fake,
+            long_context_threshold=0,
+        )
+        is not None
+    )
+
+
+async def test_compress_not_triggered_does_not_archive() -> None:
+    """Ниже порога сжатие не идёт — и архив не трогаем."""
+    from chat_bot.compression import Archiver
+
+    calls: list[int] = []
+    archiver: Archiver = lambda msgs: calls.append(len(msgs)) or len(msgs)  # noqa: E731
+
+    async def fake(model: str, msgs: list[dict[str, str]], mt: int) -> str:
+        return "не должно вызваться"
+
+    result = await compress(
+        CompressionState(),
+        _dialog(3),
+        keep_recent=2,
+        summary_model="m",
+        summarize=fake,
+        long_context_threshold=0,
+        archive=archiver,
+    )
+    assert result is None
+    assert calls == []
+
+
+# ---------- P2b: пригодность суммаризатора ----------
+
+
+def test_summary_model_problem_ok_for_known_model() -> None:
+    from chat_bot.compression import summary_model_problem
+    from chat_bot.models import MODEL_IDS
+
+    assert summary_model_problem(MODEL_IDS[0]) is None
+
+
+def test_summary_model_problem_unknown_model() -> None:
+    from chat_bot.compression import summary_model_problem
+
+    problem = summary_model_problem("nope/unknown-model")
+    assert problem is not None
+    assert "неизвестен" in problem
+
+
+def test_summary_model_problem_narrow_context_for_high_threshold() -> None:
+    """Порог сжатия 1.25× больше окна модели — сжатие упрётся в context-length."""
+    from chat_bot.compression import summary_model_problem
+    from chat_bot.models import MODEL_IDS
+
+    # Окно всех моделей каталога — ~1M; просим порог, который заведомо больше.
+    problem = summary_model_problem(MODEL_IDS[0], threshold=10_000_000)
+    assert problem is not None
+    assert "context" in problem
+
+
+def test_summary_model_problem_ratio_gap_constant() -> None:
+    from chat_bot.compression import SUMMARY_MIN_CONTEXT_RATIO
+
+    assert SUMMARY_MIN_CONTEXT_RATIO > 1.0
 
 
 def test_drop_oldest_rounds_public() -> None:

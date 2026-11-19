@@ -118,6 +118,12 @@ class Completion:
     output_tokens: int = 0
     reasoning_tokens: int = 0
     cache_read_tokens: int = 0
+    # Запись в префиксный кэш: RouterAI кладёт её в тот же
+    # prompt_tokens_details, что и cached_tokens (probe 2026-11-16). Первый
+    # запрос диалога даёт cache_write>0 и cached=0, второй — наоборот.
+    # Метрика нужна, чтобы видеть, прогрет ли префикс (см. agent-coder
+    # llm/types.py:Usage.cache_write_tokens).
+    cache_write_tokens: int = 0
     cost: float | None = None
 
 
@@ -142,15 +148,16 @@ def _response_error(response: Any) -> str | None:
     return str(error)
 
 
-def _read_usage(response: Any) -> tuple[int, int, int, int, float | None]:
+def _read_usage(response: Any) -> tuple[int, int, int, int, int, float | None]:
     """Токены и cost из ответа RouterAI.
 
-    Возвращает (input, output, reasoning, cache_read, cost).
-    cache_read — prompt_tokens_details.cached_tokens (OpenAI-совместимое).
+    Возвращает (input, output, reasoning, cache_read, cache_write, cost).
+    cache_read — prompt_tokens_details.cached_tokens (OpenAI-совместимое),
+    cache_write — cache_write_tokens оттуда же (RouterAI-специфичное поле).
     """
     raw = getattr(response, "usage", None)
     if raw is None:
-        return 0, 0, 0, 0, None
+        return 0, 0, 0, 0, 0, None
     input_tokens = getattr(raw, "prompt_tokens", None) or 0
     output_tokens = getattr(raw, "completion_tokens", None) or 0
     completion_details = getattr(raw, "completion_tokens_details", None)
@@ -162,6 +169,9 @@ def _read_usage(response: Any) -> tuple[int, int, int, int, float | None]:
     prompt_details = getattr(raw, "prompt_tokens_details", None)
     cache_read = (
         (getattr(prompt_details, "cached_tokens", 0) or 0) if prompt_details else 0
+    )
+    cache_write = (
+        (getattr(prompt_details, "cache_write_tokens", 0) or 0) if prompt_details else 0
     )
     cost: float | None = None
     direct = getattr(raw, "cost", None)
@@ -177,6 +187,7 @@ def _read_usage(response: Any) -> tuple[int, int, int, int, float | None]:
         int(output_tokens),
         int(reasoning_tokens),
         int(cache_read),
+        int(cache_write),
         cost,
     )
 
@@ -293,6 +304,7 @@ class LLMClient:
             output_tokens,
             reasoning_tokens,
             cache_read_tokens,
+            cache_write_tokens,
             cost,
         ) = _read_usage(response)
         return Completion(
@@ -301,6 +313,7 @@ class LLMClient:
             output_tokens=output_tokens,
             reasoning_tokens=reasoning_tokens,
             cache_read_tokens=cache_read_tokens,
+            cache_write_tokens=cache_write_tokens,
             cost=cost,
         )
 

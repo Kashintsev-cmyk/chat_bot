@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 import pytest
 
-from chat_bot.llm import LLMClient, LLMError, _response_error
+from chat_bot.llm import Completion, LLMClient, LLMError, _response_error
 
 
 def _error_response() -> Any:
@@ -118,6 +118,60 @@ async def test_complete_passes_sticky_header_and_parses_cached_tokens() -> None:
     assert fake.last_kwargs["extra_headers"] == {"x-session-id": "session-123"}
     assert fake.last_kwargs["extra_body"] == {"cache_control": {"type": "ephemeral"}}
     assert result.cache_read_tokens == 12
+
+
+# ---------- _read_usage: cache_write ----------
+
+
+def test_read_usage_full_tuple() -> None:
+    from chat_bot.llm import _read_usage
+
+    response = SimpleNamespace(
+        usage=SimpleNamespace(
+            prompt_tokens=100,
+            completion_tokens=20,
+            completion_tokens_details=SimpleNamespace(reasoning_tokens=7),
+            prompt_tokens_details=SimpleNamespace(
+                cached_tokens=40, cache_write_tokens=60
+            ),
+            cost=0.42,
+        )
+    )
+    assert _read_usage(response) == (100, 20, 7, 40, 60, 0.42)
+
+
+def test_read_usage_cache_write_in_model_extra() -> None:
+    """RouterAI кладёт cache_write_tokens в prompt_tokens_details."""
+    from chat_bot.llm import _read_usage
+
+    response = SimpleNamespace(
+        usage=SimpleNamespace(
+            prompt_tokens=10,
+            completion_tokens=1,
+            prompt_tokens_details=SimpleNamespace(cache_write_tokens=999),
+        )
+    )
+    assert _read_usage(response)[4] == 999
+
+
+def test_read_usage_without_details_gives_zeros() -> None:
+    from chat_bot.llm import _read_usage
+
+    response = SimpleNamespace(
+        usage=SimpleNamespace(prompt_tokens=10, completion_tokens=1)
+    )
+    assert _read_usage(response) == (10, 1, 0, 0, 0, None)
+
+
+def test_read_usage_without_usage_gives_zeros() -> None:
+    from chat_bot.llm import _read_usage
+
+    assert _read_usage(SimpleNamespace()) == (0, 0, 0, 0, 0, None)
+
+
+def test_completion_defaults_cache_write_to_zero() -> None:
+    c = Completion(text="ok")
+    assert c.cache_write_tokens == 0
 
 
 @pytest.mark.asyncio

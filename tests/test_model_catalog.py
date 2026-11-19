@@ -63,6 +63,34 @@ def test_load_from_cache_roundtrip(isolated_catalog):
     assert fresh.source == "cache"
 
 
+def test_load_from_cache_version_mismatch(isolated_catalog):
+    """Кэш чужой версии игнорируем: схема dict могла поменяться (как в agent-coder)."""
+    isolated_catalog.load_from_fallback()
+    isolated_catalog._write_cache()
+    p = isolated_catalog.cache_path
+    payload = json.loads(p.read_text(encoding="utf-8"))
+    payload["_version"] = mc._CACHE_VERSION + 1
+    p.write_text(json.dumps(payload), encoding="utf-8")
+    fresh = mc.ModelCatalog()
+    fresh._cache_dir = isolated_catalog._cache_dir
+    fresh._cache_ttl_hours = 24
+    assert fresh.load_from_cache() is False
+
+
+def test_load_from_cache_missing_version(isolated_catalog):
+    """Кэш без _version — тоже чужой формат."""
+    isolated_catalog.load_from_fallback()
+    isolated_catalog._write_cache()
+    p = isolated_catalog.cache_path
+    payload = json.loads(p.read_text(encoding="utf-8"))
+    del payload["_version"]
+    p.write_text(json.dumps(payload), encoding="utf-8")
+    fresh = mc.ModelCatalog()
+    fresh._cache_dir = isolated_catalog._cache_dir
+    fresh._cache_ttl_hours = 24
+    assert fresh.load_from_cache() is False
+
+
 def test_load_from_cache_stale(isolated_catalog):
     isolated_catalog.load_from_fallback()
     isolated_catalog._write_cache()
