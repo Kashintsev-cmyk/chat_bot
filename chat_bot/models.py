@@ -143,7 +143,7 @@ MODELS: dict[str, ModelInfo] = {
         title="GPT-6 Luna Pro",
         description="Цена как у Haiku, но реальный reasoning и полный toolset.",
         tier="fast",
-        capabilities=_caps(context_window=1_050_000),
+        capabilities=_caps(context_window=1_050_000, long_context_threshold=272_000),
     ),
     # --- ⚖️ balanced ---
     "deepseek/deepseek-v4-pro-0813": ModelInfo(
@@ -165,7 +165,7 @@ MODELS: dict[str, ModelInfo] = {
         title="GPT-6.1 Terra Pro",
         description="Дорогая, полный toolset, сильный reasoning.",
         tier="balanced",
-        capabilities=_caps(context_window=1_050_000),
+        capabilities=_caps(context_window=1_050_000, long_context_threshold=272_000),
     ),
     "anthropic/claude-sonnet-5.5": ModelInfo(
         id="anthropic/claude-sonnet-5.5",
@@ -179,7 +179,7 @@ MODELS: dict[str, ModelInfo] = {
         title="GPT-6.1 Sol Pro",
         description="Топовая OpenAI. Дорогая, полный toolset.",
         tier="balanced",
-        capabilities=_caps(context_window=1_050_000),
+        capabilities=_caps(context_window=1_050_000, long_context_threshold=272_000),
     ),
     # --- 💎 premium ---
     "anthropic/claude-opus-5.5": ModelInfo(

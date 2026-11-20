@@ -109,3 +109,32 @@ def test_footer_falls_back_to_estimate() -> None:
     footer = _cost_footer("anthropic/claude-haiku-5.5", c)
     assert footer  # не пусто
     assert "₽" in footer
+
+
+def test_footer_fallback_discounts_cached_tokens() -> None:
+    """Без usage.cost оценка обязана считать кэш по дешёвой ставке.
+
+    Haiku: 100K input, из них 80K из кэша → (20K*10.684843 + 80K*1.068484)/1e6.
+    Если кэш не учитывать, вышло бы 1.07₽ вместо 0.30₽.
+    """
+    c = Completion(
+        text="ok",
+        input_tokens=100_000,
+        output_tokens=0,
+        cache_read_tokens=80_000,
+        cost=None,
+    )
+    footer = _cost_footer("anthropic/claude-haiku-5.5", c)
+    expected = (20_000 * 10.684843 + 80_000 * 1.068484) / 1_000_000
+    assert f"{expected:.2f}₽" in footer
+    assert "1.07₽" not in footer
+
+
+def test_footer_fallback_uses_price_tier_not_compression_threshold() -> None:
+    """У OpenAI ценовой тир 272K: 200K input наценки не даёт, 300K — даёт ×2."""
+    below = Completion(text="ok", input_tokens=200_000, output_tokens=0, cost=None)
+    above = Completion(text="ok", input_tokens=300_000, output_tokens=0, cost=None)
+    f_below = _cost_footer("openai/gpt-6.1-sol-pro", below)
+    f_above = _cost_footer("openai/gpt-6.1-sol-pro", above)
+    assert f"{200_000 * 213.69686 / 1e6:.2f}₽" in f_below
+    assert f"{300_000 * 213.69686 / 1e6 * 2:.2f}₽" in f_above

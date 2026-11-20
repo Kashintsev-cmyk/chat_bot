@@ -89,6 +89,39 @@ capability-реестр — `chat_bot/models.py`).
 Стиль — как `render_usage` в agent-coder (blockquote + компактные `in / out`).
 Реализация: `_cost_footer` в `chat_bot/bot.py`.
 
+### Как считается стоимость (`chat_bot/pricing.py`)
+
+Основной источник — `usage.cost` из ответа RouterAI. `estimate_cost` работает
+как fallback (провайдер не прислал `cost`) и считает так:
+
+```
+cost = (uncached_in * input_price
+        + cached_in * cache_read_price
+        + out * output_price) / 1e6 * tier_factor
+```
+
+- `input_price` / `output_price` / `cache_read_price` — ₽ за 1M токенов из
+  каталога RouterAI (`/models`, поле `pricing`). Токен, прочитанный из
+  префиксного кэша, дешевле обычного примерно в 10 раз (Haiku: 1.07 ₽ против
+  10.68 ₽), поэтому `cached_in` тарифицируется отдельно. `cached_in`
+  зажимается к `in` — больше, чем во входе, прочитать нельзя.
+- `tier_factor` — long-context тир (`variable_pricings`, тип
+  `prompt-threshold`): выше порога провайдер пересчитывает **всю** ставку, а
+  не только превышение. Порог и множитель у моделей РАЗНЫЕ:
+
+  | Модели | Порог | Множитель |
+  |---|---|---|
+  | Claude Haiku 5.5 | 100K | ×5 |
+  | GPT-6 Luna / GPT-6.1 Terra / Sol | 272K | ×2 |
+  | Claude Sonnet 5.5, Opus 5.5 | — | нет тира, цена плоская |
+  | DeepSeek V4.1 Flash / V4 Pro | — | тир `time-of-day` (по времени суток), не по длине |
+
+  Модель без тарифа в `TARIFFS` даёт `cost=None` — цена неизвестна, футер
+  не показывает `₽` (это честнее, чем выдуманный ноль).
+
+Порог сжатия (`models.ModelCapabilities.long_context_threshold`) — отдельная
+величина: у DeepSeek он 128K при отсутствии ценового тира.
+
 ## Архив сжатой истории
 
 `compression.compress()` заменяет старую часть диалога сводкой — детали

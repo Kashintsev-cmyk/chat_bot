@@ -1086,7 +1086,12 @@ def _cost_footer(model: str, completion: Completion) -> str:
     """
     cost = completion.cost
     if cost is None:
-        cost = estimate_cost(model, completion.input_tokens, completion.output_tokens)
+        cost = estimate_cost(
+            model,
+            completion.input_tokens,
+            completion.output_tokens,
+            cache_read_tokens=completion.cache_read_tokens,
+        )
     if cost is None:
         return ""
     parts = [f"in {completion.input_tokens}", f"out {completion.output_tokens}"]
