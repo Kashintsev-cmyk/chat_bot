@@ -35,6 +35,91 @@ _CONTEXT_LENGTH_MARKERS = (
     "too many tokens",
 )
 
+# Точка префиксного кэша Anthropic. Порт _apply_cache_anchor из
+# agent-coder/agent_coder/llm/client.py.
+_CACHE_MARKER = {"type": "ephemeral"}
+
+
+def apply_cache_anchor(
+    messages: Sequence[dict[str, Any]],
+    stable_count: int | None = None,
+) -> list[dict[str, Any]]:
+    """Поставить cache_control на последнее СТАБИЛЬНОЕ сообщение.
+
+    Почему не top-level `extra_body.cache_control` (probe RouterAI 2026-11-20,
+    подтверждено логикой chat_bot): top-level флаг ставит точку кэша в КОНЕЦ
+    запроса, а конец — это только что присланный вопрос пользователя. Он
+    уникален в каждом ходе, поэтому кэшировать нечего: замер на живом
+    chat_bot дал cache_read=0% на 20+ запросах подряд (Haiku 5.5, до 43K
+    input), тогда как gpt-6-luna-pro без всякого флага — 36% попаданий.
+
+    Breakpoint в `content` последнего стабильного сообщения даёт попадание
+    на всём стабильном префиксе, а хвост после него кэш не ломает.
+
+    `stable_count` — сколько ведущих сообщений стабильны (история сессии без
+    волатильного хвоста). None — считаем стабильным всё.
+
+    Возвращает НОВЫЙ список: исходные сообщения не мутируются, иначе точка
+    кэша осела бы в истории сессии и попала в storage.
+    """
+    if not messages:
+        return list(messages)
+    end = len(messages) if stable_count is None else min(stable_count, len(messages))
+    if end <= 0:
+        return list(messages)
+
+    # Ближайшее к концу стабильной части сообщение с непустым content:
+    # у assistant с tool_calls content=None, у него кэшировать нечего.
+    idx = None
+    for i in range(end - 1, -1, -1):
+        if messages[i].get("content"):
+            idx = i
+            break
+    if idx is None:
+        return list(messages)
+
+    anchor = dict(messages[idx])
+    content = anchor["content"]
+
+    if isinstance(content, str):
+        anchor["content"] = [
+            {"type": "text", "text": content, "cache_control": _CACHE_MARKER}
+        ]
+    elif isinstance(content, list) and content:
+        blocks = [dict(b) if isinstance(b, dict) else b for b in content]
+        for block in reversed(blocks):
+            if isinstance(block, dict) and block.get("type") == "text":
+                block["cache_control"] = _CACHE_MARKER
+                break
+        else:
+            if isinstance(blocks[-1], dict):
+                blocks[-1]["cache_control"] = _CACHE_MARKER
+        anchor["content"] = blocks
+    else:
+        return list(messages)
+
+    out = list(messages)
+    out[idx] = anchor
+    return out
+
+
+def stable_prefix_len(messages: Sequence[dict[str, Any]]) -> int | None:
+    """Длина стабильной части запроса для якоря кэша.
+
+    Стабильно всё, кроме последнего сообщения, если это новый вопрос
+    пользователя: он уникален в каждом ходе и кэшировать его бессмысленно.
+    Ответ ассистента и более ранняя история — стабильны.
+
+    None (кэшируем всё) — когда хвост не user: например [system] на первом
+    запросе сессии или сообщение ассистента при повторном вызове.
+    """
+    if not messages:
+        return None
+    if messages[-1].get("role") == "user":
+        return len(messages) - 1
+    return None
+
+
 # Sampling-параметры, которые могут быть переданы в build_request_kwargs.
 _SAMPLING_PARAMS = (
     "temperature",
@@ -252,8 +337,14 @@ class LLMClient:
         kwargs = build_request_kwargs(
             info, messages, max_tokens, reasoning_effort, verbosity, **extra
         )
+        # Anthropic кэширует только с явным cache_control, а top-level флаг
+        # ставит точку в конец запроса (на свежий вопрос) — попаданий ноль.
+        # Ставим breakpoint в content последнего стабильного сообщения.
         if info.id.startswith("anthropic/"):
-            kwargs.setdefault("extra_body", {})["cache_control"] = {"type": "ephemeral"}
+            anchored = apply_cache_anchor(
+                kwargs["messages"], stable_prefix_len(kwargs["messages"])
+            )
+            kwargs["messages"] = anchored
         typed = cast(list[ChatCompletionMessageParam], kwargs.pop("messages"))
 
         headers: dict[str, str] = {}

@@ -116,7 +116,11 @@ async def test_complete_passes_sticky_header_and_parses_cached_tokens() -> None:
         session_id="session-123",
     )
     assert fake.last_kwargs["extra_headers"] == {"x-session-id": "session-123"}
-    assert fake.last_kwargs["extra_body"] == {"cache_control": {"type": "ephemeral"}}
+    # top-level cache_control больше не отправляется: точка кэша ставится в
+    # content последнего стабильного сообщения (см. test_cache_anchor.py).
+    # Здесь стабильного префикса нет — одно сообщение user, якорь не ставится.
+    assert "extra_body" not in fake.last_kwargs
+    assert fake.last_kwargs["messages"][0]["content"] == "hi"
     assert result.cache_read_tokens == 12
 
 
