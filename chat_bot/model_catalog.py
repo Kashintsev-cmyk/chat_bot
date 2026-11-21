@@ -18,7 +18,12 @@ from typing import Any
 from openai import AsyncOpenAI
 
 from chat_bot.config import Settings
-from chat_bot.models import MODELS, ModelCapabilities, ModelInfo
+from chat_bot.models import (
+    DEFAULT_CONTEXT_BUDGET,
+    MODELS,
+    ModelCapabilities,
+    ModelInfo,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -62,6 +67,7 @@ def _modelinfo_from_dict(data: dict[str, Any]) -> ModelInfo:
         web_search=bool(caps_raw.get("web_search", False)),
         context_window=int(caps_raw.get("context_window", 0)),
         long_context_threshold=int(caps_raw.get("long_context_threshold", 100_000)),
+        context_budget=int(caps_raw.get("context_budget", DEFAULT_CONTEXT_BUDGET)),
     )
     return ModelInfo(
         id=data["id"],
@@ -269,6 +275,9 @@ class ModelCatalog:
                 long_context_threshold=fb.capabilities.long_context_threshold
                 if fb
                 else 100_000,
+                context_budget=fb.capabilities.context_budget
+                if fb
+                else DEFAULT_CONTEXT_BUDGET,
             ),
         )
 
@@ -287,6 +296,7 @@ def _model_to_dict(m: ModelInfo) -> dict[str, Any]:
             "web_search": m.capabilities.web_search,
             "context_window": m.capabilities.context_window,
             "long_context_threshold": m.capabilities.long_context_threshold,
+            "context_budget": m.capabilities.context_budget,
         },
     }
 

@@ -20,19 +20,33 @@
   отношения не имеет, поэтому наценки за длину у DeepSeek быть не должно.
 - модель без тарифа даёт None (стоимость неизвестна), а не 0.
 
-`long_context_threshold()` остаётся отдельным: это порог СЖАТИЯ из реестра
-моделей, он может отличаться от ценового тира (у DeepSeek 128K при
-отсутствии ценового тира).
+Два разных порога, которые легко перепутать:
+
+- `long_context_threshold()` — где провайдер начинает считать дороже;
+- `compression_budget()` — сколько токенов истории ДЕРЖИМ до сжатия.
+
+Бюджет считается из цены модели и стоимости события сжатия (см.
+docs/COMPRESSION_COST.md) и всегда зажимается ниже тира с зазором
+`TIER_SAFETY_GAP`: сжатие взводится по ОЦЕНКЕ токенов, а тир считается по
+факту, поэтому без зазора запрос успевает попасть в тир и умножает всю
+ставку. У моделей без ценового тира бюджет берётся из реестра как есть —
+там удорожания за длину промпта нет вовсе (DeepSeek: тир `time-of-day`).
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 
-from chat_bot.models import get_model
+from chat_bot.models import DEFAULT_CONTEXT_BUDGET, get_model
 
 # Порог по умолчанию: у Claude 5.5 (кроме Haiku) — 100K, тира нет.
 LONG_CONTEXT_THRESHOLD = 100_000
+
+# Зазор между триггером сжатия и порогом ценового тира. Сжатие взводится по
+# ОЦЕНКЕ токенов (estimate_tokens врёт до 30%), а тир провайдер считает по
+# факту. Без зазора оценка «чуть ниже тира» пропускает запрос в тир, и вся
+# ставка умножается — цена одного хода перекрывает экономию от сжатия.
+TIER_SAFETY_GAP = 20_000
 LONG_CONTEXT_FACTOR = 5.0
 
 
@@ -84,6 +98,27 @@ def long_context_threshold(model: str) -> int:
 def long_context_tier(model: str) -> LongContextTier | None:
     """Ценовой тир модели по длине промпта; None — наценки за длину нет."""
     return LONG_CONTEXT_TIERS.get(model)
+
+
+def compression_budget(model: str) -> int:
+    """Сколько токенов истории держим до сжатия, для этой модели.
+
+    Берём `context_budget` из реестра (посчитан из цены и стоимости события
+    сжатия, см. docs/COMPRESSION_COST.md) и зажимаем ниже ценового тира с
+    зазором `TIER_SAFETY_GAP`: триггер обязан сработать ДО того, как запрос
+    попадёт в тир, иначе вся ставка умножится и один ход съест экономию.
+
+    Модель без тира наценки получает бюджет как есть — сжимать её раньше
+    незачем, там удорожания за длину промпта нет вовсе.
+    """
+    info = get_model(model)
+    budget = (
+        info.capabilities.context_budget if info is not None else DEFAULT_CONTEXT_BUDGET
+    )
+    tier = LONG_CONTEXT_TIERS.get(model)
+    if tier is None:
+        return budget
+    return min(budget, tier.threshold - TIER_SAFETY_GAP)
 
 
 def estimate_cost(

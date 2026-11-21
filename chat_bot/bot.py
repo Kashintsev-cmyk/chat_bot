@@ -43,7 +43,7 @@ from chat_bot.llm import Completion, ContextLengthError, LLMClient
 from chat_bot.llm_retry import complete_with_ptl_retry
 from chat_bot.messages import Message as ChatMessage
 from chat_bot.models import MODEL_IDS, TIER_TITLES, TIERS, get_model
-from chat_bot.pricing import estimate_cost, long_context_threshold
+from chat_bot.pricing import compression_budget, estimate_cost
 from chat_bot.settings import (
     KEEP_RECENT_CHOICES,
     MAX_TOKENS_CHOICES,
@@ -629,15 +629,15 @@ class BotApp:
             )
 
         session.compression.tick()
-        threshold = _long_context_threshold(session)
+        budget = _compression_budget(session)
         logger.info(
             "_maybe_compress: model=%s, history=%d, compression_on=%s, "
-            "cooldown=%d, threshold=%d, keep_recent=%d, last_input=%d, last_est=%d",
+            "cooldown=%d, budget=%d, keep_recent=%d, last_input=%d, last_est=%d",
             s.model,
             len(session.history),
             s.compression_on,
             session.compression.cooldown,
-            threshold,
+            budget,
             s.keep_recent,
             session.last_input_tokens,
             session.last_estimate_tokens,
@@ -648,7 +648,7 @@ class BotApp:
             keep_recent=s.keep_recent,
             summary_model=self.settings.summary_model,
             summarize=summarize,
-            long_context_threshold=threshold,
+            budget=budget,
             last_input_tokens=session.last_input_tokens,
             last_estimate_tokens=session.last_estimate_tokens,
             archive=archive,
@@ -1072,9 +1072,13 @@ def _rollback(session: Session, history_before: int | None) -> None:
         session.history.pop()
 
 
-def _long_context_threshold(session: Session) -> int:
-    """Порог удорожания input основной модели; 100K — если модель неизвестна."""
-    return long_context_threshold(session.settings.model)
+def _compression_budget(session: Session) -> int:
+    """Сколько токенов истории держим до сжатия для основной модели сессии.
+
+    Не путать с порогом удорожания: бюджет посчитан из цены и зажат ниже
+    ценового тира, чтобы триггер срабатывал до наценки (pricing.compression_budget).
+    """
+    return compression_budget(session.settings.model)
 
 
 def _cost_footer(model: str, completion: Completion) -> str:

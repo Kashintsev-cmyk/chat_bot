@@ -60,7 +60,7 @@ async def test_compress_returns_recent_and_stores_summary() -> None:
         keep_recent=4,
         summary_model="m-haiku",
         summarize=fake,
-        long_context_threshold=0,
+        budget=0,
     )
     assert result is not None
     assert len(result) < len(history)
@@ -85,7 +85,7 @@ async def test_compress_ptl_retry_drops_old_rounds() -> None:
         keep_recent=4,
         summary_model="m",
         summarize=fake,
-        long_context_threshold=0,
+        budget=0,
     )
     assert result is not None
     assert len(sizes) == 2
@@ -107,7 +107,7 @@ async def test_compress_failure_increments_streak_then_cooldown() -> None:
                 keep_recent=4,
                 summary_model="m",
                 summarize=boom,
-                long_context_threshold=0,
+                budget=0,
             )
             is None
         )
@@ -127,7 +127,7 @@ async def test_compress_failure_increments_streak_then_cooldown() -> None:
             keep_recent=4,
             summary_model="m",
             summarize=never,
-            long_context_threshold=0,
+            budget=0,
         )
         is None
     )
@@ -157,7 +157,6 @@ def test_split_point_tiny_history(n: int) -> None:
 # ---------- P1.1: триггер по токенам ----------
 
 from chat_bot.compression import (  # noqa: E402
-    _COMPRESS_TRIGGER_RATIO,
     effective_tokens,
     estimate_tokens,
     should_compress,
@@ -184,41 +183,50 @@ def test_estimate_tokens_scales_linearly():
 
 def test_should_compress_below_min_total():
     h = _msgs(MIN_TOTAL - 1, "x" * 10_000)
-    assert not should_compress(h, keep_recent=2, long_context_threshold=100_000)
+    assert not should_compress(h, keep_recent=2, budget=100_000)
 
 
-def test_compress_trigger_ratio_is_cost_conscious():
-    assert _COMPRESS_TRIGGER_RATIO == 0.25
+def test_should_compress_at_budget_triggers():
+    """Триггер — абсолютный бюджет: ровно 40K токенов при бюджете 40K."""
+    history = _msgs(30, "x" * 4_000)  # 30 * 4000 // 3 = 40K токенов
+    assert estimate_tokens(history) == 40_000
+    assert should_compress(history, keep_recent=6, budget=40_000)
 
 
-def test_should_compress_around_40_percent_threshold():
-    history = _msgs(30, "x" * 4_000)  # около 40K токенов
-    assert should_compress(
-        history,
-        keep_recent=6,
-        long_context_threshold=100_000,
-    )
+def test_should_compress_just_below_budget_no_trigger():
+    """Один токен ниже бюджета — ещё рано: событие сжатия стоит ~10 ходов."""
+    history = _msgs(30, "x" * 4_000)  # 40K токенов
+    assert not should_compress(history, keep_recent=6, budget=40_001)
 
 
-def test_should_compress_below_threshold():
+def test_should_compress_below_budget():
     h = _msgs(20, "x" * 30)  # ~200 токенов
-    assert not should_compress(h, keep_recent=4, long_context_threshold=100_000)
+    assert not should_compress(h, keep_recent=4, budget=45_000)
 
 
-def test_should_compress_above_threshold():
-    # 30 сообщений * 10_000 симв. // 3 = 100K токенов; порог 25K — триггер
+def test_should_compress_above_budget():
+    # 30 сообщений * 10_000 симв. // 3 = 100K токенов; бюджет 45K — триггер
     h = _msgs(30, "x" * 10_000)
-    assert should_compress(h, keep_recent=6, long_context_threshold=100_000)
+    assert should_compress(h, keep_recent=6, budget=45_000)
 
 
 def test_should_compress_respects_old_share():
     h = _msgs(10, "x" * 100_000)  # keep_recent=9 → old_share=0.1
-    assert not should_compress(h, keep_recent=9, long_context_threshold=100_000)
+    assert not should_compress(h, keep_recent=9, budget=100_000)
 
 
-def test_should_compress_high_threshold_no_trigger():
+def test_should_compress_high_budget_no_trigger():
     h = _msgs(30, "x" * 10_000)  # ~100K токенов
-    assert not should_compress(h, keep_recent=6, long_context_threshold=1_000_000)
+    assert not should_compress(h, keep_recent=6, budget=200_000)
+
+
+def test_default_budget_is_the_registry_one():
+    """Дефолт не дублирует число: одно значение — в реестре моделей."""
+    from chat_bot.compression import DEFAULT_CONTEXT_BUDGET as COMPRESSION_DEFAULT
+    from chat_bot.models import DEFAULT_CONTEXT_BUDGET as MODELS_DEFAULT
+
+    assert COMPRESSION_DEFAULT == MODELS_DEFAULT
+    assert COMPRESSION_DEFAULT > 0
 
 
 # ---------- P1.1c: триггер от ФАКТА usage провайдера ----------
@@ -268,11 +276,11 @@ def test_should_compress_uses_provider_fact():
     """
     h = _msgs(20, "x" * 100)  # ~666 токенов по эвристике
     est = estimate_tokens(h)
-    assert not should_compress(h, keep_recent=6, long_context_threshold=100_000)
+    assert not should_compress(h, keep_recent=6, budget=100_000)
     assert should_compress(
         h,
         keep_recent=6,
-        long_context_threshold=100_000,
+        budget=100_000,
         last_input_tokens=est * 200,  # факт в 200 раз больше эвристики
         last_estimate_tokens=est,
     )
@@ -300,7 +308,7 @@ async def test_compress_archives_full_old_block() -> None:
         keep_recent=4,
         summary_model="m",
         summarize=fake,
-        long_context_threshold=0,
+        budget=0,
         archive=archive,
     )
     assert result is not None
@@ -333,7 +341,7 @@ async def test_compress_archives_original_before_ptl_drop() -> None:
         keep_recent=4,
         summary_model="m",
         summarize=fake,
-        long_context_threshold=0,
+        budget=0,
         archive=archive,
     )
     assert result is not None
@@ -358,7 +366,7 @@ async def test_compress_archive_failure_does_not_break_result() -> None:
         keep_recent=4,
         summary_model="m",
         summarize=fake,
-        long_context_threshold=0,
+        budget=0,
         archive=boom,
     )
     assert result is not None
@@ -379,7 +387,7 @@ async def test_compress_without_archive_still_works() -> None:
             keep_recent=4,
             summary_model="m",
             summarize=fake,
-            long_context_threshold=0,
+            budget=0,
         )
         is not None
     )
@@ -401,7 +409,7 @@ async def test_compress_not_triggered_does_not_archive() -> None:
         keep_recent=2,
         summary_model="m",
         summarize=fake,
-        long_context_threshold=0,
+        budget=0,
         archive=archiver,
     )
     assert result is None
@@ -432,7 +440,7 @@ def test_summary_model_problem_narrow_context_for_high_threshold() -> None:
     from chat_bot.models import MODEL_IDS
 
     # Окно всех моделей каталога — ~1M; просим порог, который заведомо больше.
-    problem = summary_model_problem(MODEL_IDS[0], threshold=10_000_000)
+    problem = summary_model_problem(MODEL_IDS[0], budget=10_000_000)
     assert problem is not None
     assert "context" in problem
 

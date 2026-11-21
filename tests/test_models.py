@@ -72,3 +72,27 @@ def test_long_context_threshold_reasonable():
 
 def test_get_model_unknown():
     assert get_model("nope/nope") is None
+
+
+def test_context_budget_reasonable():
+    """Бюджет истории — положительный и не больше окна модели."""
+    for m in MODELS.values():
+        assert m.capabilities.context_budget > 0
+        assert m.capabilities.context_budget <= m.capabilities.context_window
+
+
+def test_context_budget_below_price_tier():
+    """Триггер сжатия не должен срабатывать уже внутри дорогого тира."""
+    for m in MODELS.values():
+        caps = m.capabilities
+        assert caps.context_budget <= caps.long_context_threshold
+
+
+def test_context_budget_differs_from_price_tier():
+    """Бюджет — самостоятельная величина, а не доля от порога тира.
+
+    Иначе модели без ценового тира (Sonnet/Opus/DeepSeek) сжимались бы
+    на 25K/32K без всякой экономической причины.
+    """
+    budgets = {m.capabilities.context_budget for m in MODELS.values()}
+    assert len(budgets) > 1

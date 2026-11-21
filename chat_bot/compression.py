@@ -17,6 +17,7 @@ from typing import Any
 
 from chat_bot.llm import ContextLengthError, LLMError
 from chat_bot.messages import Message
+from chat_bot.models import DEFAULT_CONTEXT_BUDGET
 
 logger = logging.getLogger(__name__)
 
@@ -27,7 +28,6 @@ _TOKENS_PER_CHAR = 3  # грубая эвристика: 1 токен ≈ 3 си
 # RouterAI: 8x8 PNG = 30 prompt-токенов у Claude и 1507 у GPT-6 Luna Pro.
 # Берём с запасом — недооценка ломает триггер компрессии.
 _TOKENS_PER_IMAGE = 1_600
-_COMPRESS_TRIGGER_RATIO = 0.25  # начинаем сжимать задолго до порога дорогого контекста
 PTL_MAX_RETRIES = 3
 _PTL_DROP_FRACTION = 0.2
 _MAX_FAIL_STREAK = 2
@@ -81,7 +81,8 @@ def estimate_tokens(messages: list[Message]) -> int:
     """Грубая оценка токенов: len(content) / 3 + картинки по _TOKENS_PER_IMAGE.
 
     Не для биллинга (там — usage из RouterAI). Для триггера компрессии:
-    20-30%% погрешности компенсируются запасом _COMPRESS_TRIGGER_RATIO.
+    погрешность 20-30% компенсируется тем, что бюджет берётся с запасом до
+    ценового тира (`pricing.TIER_SAFETY_GAP`), см. docs/COMPRESSION_COST.md.
     """
     chars = sum(len(m.content) for m in messages)
     images = sum(len(m.images) for m in messages)
@@ -120,15 +121,17 @@ def effective_tokens(
 def should_compress(
     history: list[Message],
     keep_recent: int,
-    long_context_threshold: int,
-    trigger_ratio: float = _COMPRESS_TRIGGER_RATIO,
+    budget: int = DEFAULT_CONTEXT_BUDGET,
     last_input_tokens: int = 0,
     last_estimate_tokens: int = 0,
 ) -> bool:
-    """Пора ли сжимать: сообщений достаточно И токены близко к порогу удорожания.
+    """Пора ли сжимать: сообщений достаточно И токены доросли до бюджета.
 
-    long_context_threshold — из caps выбранной ОСНОВНОЙ модели (не суммаризатора):
-    компрессия защищает от удорожания input основного запроса.
+    `budget` — абсолютный предел истории для ОСНОВНОЙ модели (не
+    суммаризатора), берётся из `pricing.compression_budget()`: он посчитан из
+    цены модели и уже зажат ниже ценового тира с зазором. Доля от порога тира
+    (прежний `threshold * 0.25`) не годилась: у моделей без тира она взводила
+    сжатие на 25-32K, где удорожания нет вовсе, — чистый убыток.
 
     last_input_tokens/last_estimate_tokens — факт usage предыдущего запроса
     и оценка тех же сообщений (см. `effective_tokens`).
@@ -137,16 +140,12 @@ def should_compress(
     if split_idx is None:
         return False
     tokens = effective_tokens(history, last_input_tokens, last_estimate_tokens)
-    threshold = long_context_threshold * trigger_ratio
-    result = tokens >= threshold
+    result = tokens >= budget
     if not result:
         logger.info(
-            "compression trigger not met: tokens=%d < threshold=%d "
-            "(%.1f * %d, fact=%d est=%d)",
+            "compression trigger not met: tokens=%d < budget=%d (fact=%d est=%d)",
             tokens,
-            int(threshold),
-            trigger_ratio,
-            long_context_threshold,
+            budget,
             last_input_tokens,
             last_estimate_tokens,
         )
@@ -204,7 +203,7 @@ async def compress(
     summary_model: str,
     summarize: Summarizer,
     max_tokens: int = 2048,
-    long_context_threshold: int = 100_000,
+    budget: int = DEFAULT_CONTEXT_BUDGET,
     last_input_tokens: int = 0,
     last_estimate_tokens: int = 0,
     archive: Archiver | None = None,
@@ -214,8 +213,9 @@ async def compress(
     При успехе обновляет state.summary. При ошибке — увеличивает fail_streak.
 
     Триггер — по токенам (should_compress): защита от удорожания input при
-    приближении к порогу long_context_threshold основной модели (0.25 * threshold).
-    Считается от факта usage провайдера, если он известен (см. effective_tokens).
+    приближении к бюджету основной модели. `budget` — абсолютный предел
+    истории из `pricing.compression_budget()`. Считается от факта usage
+    провайдера, если он известен (см. effective_tokens).
     PTL-retry ниже — уже про переполнение контекста САМОГО суммаризатора.
 
     `archive` (необязательный) получает выброшенную часть диалога: сжатие
@@ -231,7 +231,7 @@ async def compress(
     if not should_compress(
         history,
         keep_recent,
-        long_context_threshold,
+        budget,
         last_input_tokens=last_input_tokens,
         last_estimate_tokens=last_estimate_tokens,
     ):
@@ -303,16 +303,16 @@ def _register_failure(state: CompressionState, error: str) -> None:
 def summary_model_problem(
     summary_model: str,
     *,
-    threshold: int | None = None,
+    budget: int | None = None,
 ) -> str | None:
-    """Почему суммаризатор непригоден при текущем пороге сжатия.
+    """Почему суммаризатор непригоден при текущем бюджете сжатия.
 
     None — всё в порядке. Иначе — текст проблемы для лога на старте.
     Проверяем то, что реально ломает сжатие в рантайме: неизвестная модель
     (нулевой context → платное сжатие не считается и не диагностируется)
-    и нехватка окна под сжимаемый блок. Триггер срабатывает при
-    `long_context_threshold * _COMPRESS_TRIGGER_RATIO`, поэтому окно
-    суммаризатора должно быть заметно больше (см. SUMMARY_MIN_CONTEXT_RATIO).
+    и нехватка окна под сжимаемый блок. Триггер срабатывает на `budget`
+    токенах, поэтому окно суммаризатора должно быть заметно больше (см.
+    SUMMARY_MIN_CONTEXT_RATIO).
     Логика повторяет agent-coder/agent/compression.py:summary_model_problem.
     """
     from chat_bot.model_catalog import catalog
@@ -325,11 +325,11 @@ def summary_model_problem(
             f"SUMMARY_MODEL={summary_model!r} неизвестен: нет context — "
             "сжатие истории работать не будет"
         )
-    limit = threshold if threshold is not None else 100_000 * _COMPRESS_TRIGGER_RATIO
+    limit = budget if budget is not None else DEFAULT_CONTEXT_BUDGET
     need = int(limit * SUMMARY_MIN_CONTEXT_RATIO)
     if context < need:
         return (
-            f"SUMMARY_MODEL={summary_model!r}: context={context}, а порог сжатия "
+            f"SUMMARY_MODEL={summary_model!r}: context={context}, а бюджет сжатия "
             f"{int(limit)} требует минимум {need} (×{SUMMARY_MIN_CONTEXT_RATIO}) — "
             "сжатие упрётся в context-length"
         )

@@ -56,6 +56,13 @@ DEEPSEEK_SAMPLING: frozenset[str] = frozenset(
 )
 
 
+# Сколько токенов истории держим до сжатия, если для модели не задано своё.
+# Оптимум по стоимости хода при живом префиксном кэше; расчёт и таблица —
+# docs/COMPRESSION_COST.md. Это НЕ ценовой тир: триггер сжатия срабатывает
+# раньше тира, чтобы наценка за длину промпта не включалась.
+DEFAULT_CONTEXT_BUDGET = 50_000
+
+
 @dataclass(frozen=True)
 class ModelCapabilities:
     reasoning_levels: tuple[str, ...] = ()
@@ -67,7 +74,10 @@ class ModelCapabilities:
     sampling_controls: frozenset[str] = frozenset()
     verbosity_levels: tuple[str, ...] = ()
     context_window: int = 0
-    long_context_threshold: int = 100_000  # выше — цена растёт (placeholder)
+    long_context_threshold: int = 100_000  # где начинается ценовой тир
+    # Бюджет истории до сжатия — абсолютная величина, считается из цены
+    # модели и стоимости события сжатия (см. docs/COMPRESSION_COST.md).
+    context_budget: int = DEFAULT_CONTEXT_BUDGET
     max_output_tokens: int = 128_000  # placeholder, не верифицирован
 
     @property
@@ -100,6 +110,7 @@ def _caps(
     verbosity: bool = True,
     context_window: int = 1_000_000,
     long_context_threshold: int = 100_000,
+    context_budget: int = DEFAULT_CONTEXT_BUDGET,
 ) -> ModelCapabilities:
     return ModelCapabilities(
         reasoning_levels=UNIVERSAL_REASONING_LEVELS if reasoning else (),
@@ -112,6 +123,7 @@ def _caps(
         verbosity_levels=UNIVERSAL_VERBOSITY_LEVELS if verbosity else (),
         context_window=context_window,
         long_context_threshold=long_context_threshold,
+        context_budget=context_budget,
     )
 
 
@@ -129,6 +141,7 @@ MODELS: dict[str, ModelInfo] = {
             sampling_controls=DEEPSEEK_SAMPLING,
             context_window=1_048_576,
             long_context_threshold=128_000,
+            context_budget=70_000,
         ),
     ),
     "anthropic/claude-haiku-5.5": ModelInfo(
@@ -136,14 +149,18 @@ MODELS: dict[str, ModelInfo] = {
         title="Claude Haiku 5.5",
         description="Быстрая и дешёвая. Простые вопросы, черновики, сводки.",
         tier="fast",
-        capabilities=_caps(context_window=1_000_000),
+        capabilities=_caps(context_window=1_000_000, context_budget=45_000),
     ),
     "openai/gpt-6-luna-pro": ModelInfo(
         id="openai/gpt-6-luna-pro",
         title="GPT-6 Luna Pro",
         description="Цена как у Haiku, но реальный reasoning и полный toolset.",
         tier="fast",
-        capabilities=_caps(context_window=1_050_000, long_context_threshold=272_000),
+        capabilities=_caps(
+            context_window=1_050_000,
+            long_context_threshold=272_000,
+            context_budget=45_000,
+        ),
     ),
     # --- ⚖️ balanced ---
     "deepseek/deepseek-v4-pro-0813": ModelInfo(
@@ -158,6 +175,7 @@ MODELS: dict[str, ModelInfo] = {
             sampling_controls=DEEPSEEK_SAMPLING,
             context_window=1_048_576,
             long_context_threshold=128_000,
+            context_budget=65_000,
         ),
     ),
     "openai/gpt-6.1-terra-pro": ModelInfo(
@@ -165,21 +183,29 @@ MODELS: dict[str, ModelInfo] = {
         title="GPT-6.1 Terra Pro",
         description="Дорогая, полный toolset, сильный reasoning.",
         tier="balanced",
-        capabilities=_caps(context_window=1_050_000, long_context_threshold=272_000),
+        capabilities=_caps(
+            context_window=1_050_000,
+            long_context_threshold=272_000,
+            context_budget=50_000,
+        ),
     ),
     "anthropic/claude-sonnet-5.5": ModelInfo(
         id="anthropic/claude-sonnet-5.5",
         title="Claude Sonnet 5.5",
         description="Баланс скорости и качества. Большинство задач.",
         tier="balanced",
-        capabilities=_caps(context_window=1_000_000),
+        capabilities=_caps(context_window=1_000_000, context_budget=50_000),
     ),
     "openai/gpt-6.1-sol-pro": ModelInfo(
         id="openai/gpt-6.1-sol-pro",
         title="GPT-6.1 Sol Pro",
         description="Топовая OpenAI. Дорогая, полный toolset.",
         tier="balanced",
-        capabilities=_caps(context_window=1_050_000, long_context_threshold=272_000),
+        capabilities=_caps(
+            context_window=1_050_000,
+            long_context_threshold=272_000,
+            context_budget=50_000,
+        ),
     ),
     # --- 💎 premium ---
     "anthropic/claude-opus-5.5": ModelInfo(
@@ -187,7 +213,7 @@ MODELS: dict[str, ModelInfo] = {
         title="Claude Opus 5.5",
         description="Максимальное качество. Сложный анализ и код.",
         tier="premium",
-        capabilities=_caps(context_window=1_000_000),
+        capabilities=_caps(context_window=1_000_000, context_budget=45_000),
     ),
 }
 

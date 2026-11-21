@@ -119,8 +119,24 @@ cost = (uncached_in * input_price
   Модель без тарифа в `TARIFFS` даёт `cost=None` — цена неизвестна, футер
   не показывает `₽` (это честнее, чем выдуманный ноль).
 
-Порог сжатия (`models.ModelCapabilities.long_context_threshold`) — отдельная
-величина: у DeepSeek он 128K при отсутствии ценового тира.
+### Порог сжатия
+
+Триггер сжатия — абсолютный бюджет токенов на историю, а не доля от
+`long_context_threshold`. Бюджет задан per-model в
+`models.ModelCapabilities.context_budget` (45–70K; у всех моделей заметно ниже
+ценового тира и контекстного окна), а `pricing.compression_budget(model)`
+дополнительно зажимает его зазором `TIER_SAFETY_GAP = 20_000` до порога
+подорожания:
+
+```python
+compression_budget(model) = min(caps.context_budget, tier.threshold - TIER_SAFETY_GAP)
+```
+
+Зазор нужен, чтобы оценка токенов (она приблизительная — по символам, без
+токенизатора) не успела перепрыгнуть тир между проверкой и реальным запросом.
+У моделей без ценового тира (Sonnet, Opus, DeepSeek, Flash) зазор не играет
+роли — остаётся только `context_budget`. Почему бюджеты именно такие —
+`docs/COMPRESSION_COST.md`.
 
 ## Архив сжатой истории
 

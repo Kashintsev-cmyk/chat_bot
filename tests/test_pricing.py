@@ -15,9 +15,15 @@ from __future__ import annotations
 
 import pytest
 
+from chat_bot.models import MODEL_IDS, MODELS, ModelCapabilities, ModelInfo
 from chat_bot.pricing import (
+    DEFAULT_CONTEXT_BUDGET,
     LONG_CONTEXT_THRESHOLD,
+    LONG_CONTEXT_TIERS,
     TARIFFS,
+    TIER_SAFETY_GAP,
+    LongContextTier,
+    compression_budget,
     estimate_cost,
     long_context_threshold,
     long_context_tier,
@@ -240,3 +246,73 @@ def test_threshold_edge_exclusive() -> None:
     above = estimate_cost(HAIKU, threshold + 1, 0)
     assert at == pytest.approx(threshold * 10.684843 / 1_000_000)
     assert above == pytest.approx((threshold + 1) * 10.684843 / 1_000_000 * 5)
+
+
+# ---------- бюджет сжатия (сколько держим в истории) ----------
+
+
+def test_compression_budget_positive_for_every_model() -> None:
+    for model in MODEL_IDS:
+        assert compression_budget(model) > 0
+
+
+def test_compression_budget_never_reaches_price_tier() -> None:
+    """Триггер сжатия срабатывает ДО тира: наценка за длину не включается."""
+    for model in MODEL_IDS:
+        tier = long_context_tier(model)
+        if tier is None:
+            continue
+        assert compression_budget(model) <= tier.threshold - TIER_SAFETY_GAP
+
+
+def test_compression_budget_equals_context_budget_without_tier() -> None:
+    """Модель без ценового тира — бюджет берётся из реестра как есть."""
+    for model in (FLASH, DEEPSEEK, SONNET, OPUS):
+        assert long_context_tier(model) is None
+        assert compression_budget(model) == MODELS[model].capabilities.context_budget
+
+
+def test_compression_budget_matches_cost_optimum() -> None:
+    """Числа из docs/COMPRESSION_COST.md: минимум стоимости хода при живом кэше."""
+    expected = {
+        FLASH: 70_000,
+        HAIKU: 45_000,
+        LUNA: 45_000,
+        DEEPSEEK: 65_000,
+        TERRA: 50_000,
+        SONNET: 50_000,
+        SOL: 50_000,
+        OPUS: 45_000,
+    }
+    for model, budget in expected.items():
+        assert compression_budget(model) == budget, model
+
+
+def test_compression_budget_unknown_model_is_default() -> None:
+    assert compression_budget("nope/unknown") == DEFAULT_CONTEXT_BUDGET
+
+
+def test_tier_gap_caps_oversized_budget(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Бюджет больше тира — зазор опускает его ниже порога наценки.
+
+    На текущих числах (45-70K против тира 100K/272K) зазор не срабатывает,
+    но он обязан работать: реестр моделей обновляется снаружи (каталог
+    RouterAI), и тогда context_budget может оказаться выше тира.
+    """
+    huge = ModelInfo(
+        id="test/huge-budget",
+        title="huge",
+        description="",
+        tier="balanced",
+        capabilities=ModelCapabilities(context_budget=500_000),
+    )
+    monkeypatch.setitem(MODELS, huge.id, huge)
+    monkeypatch.setitem(
+        LONG_CONTEXT_TIERS, huge.id, LongContextTier(threshold=272_000, factor=2.0)
+    )
+    assert compression_budget(huge.id) == 272_000 - TIER_SAFETY_GAP
+
+
+def test_tier_safety_gap_absorbs_estimate_error() -> None:
+    """Зазор покрывает недооценку эвристики (estimate_tokens врёт до 30%)."""
+    assert TIER_SAFETY_GAP >= LONG_CONTEXT_THRESHOLD * 0.2

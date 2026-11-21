@@ -67,14 +67,15 @@
   fallback-цепочки нет. Retryable-ошибка после `_with_retry` (3 попытки) убивает
   запрос, хотя соседняя модель ответила бы. Футера «отвечено X» в коде **нет** —
   это замысел из P1.4. История при ошибке откатывается корректно (`_rollback`).
-- **N8 (P2, уточнение)** — триггер компрессии **не мёртв**, как казалось по
+- **N8 (P2, пересмотрено)** — триггер компрессии **не мёртв**, как казалось по
   `config.py:51` (`max_history=40`). В реальном `.env:16` стоит `MAX_HISTORY=100`.
-  `should_compress` (`compression.py:79`) срабатывает на
-  `long_context_threshold * _COMPRESS_TRIGGER_RATIO` (`compression.py:30`, `:92`):
-  для Claude (100k) это 80k токенов ≈ 240k символов, для DeepSeek (128k) — 102k
-  токенов ≈ 307k символов. При 100 сообщениях порог достигается, если среднее
-  сообщение длиннее ~2.4–3k символов. Т.е. сжатие включается, но поздно —
-  защищает от ×5 наценки, а не от PTL (контекст 1M). Осознанное решение, не баг.
+  Раньше `should_compress` срабатывала на
+  `long_context_threshold * _COMPRESS_TRIGGER_RATIO` (доля 0.25 от порога тира).
+  Это давало 25k токенов у моделей **без** ценового тира (Sonnet, Opus, Flash,
+  DeepSeek V4 Pro): сжатие платилось, а от наценки не защищало. Переделано на
+  абсолютный per-model бюджет: `models.ModelCapabilities.context_budget`
+  (45–70k) плюс зазор `pricing.TIER_SAFETY_GAP` до порога подорожания —
+  см. `docs/COMPRESSION_COST.md`. Осознанное решение, не баг.
 - **N9 (P3, чистка)** — `docs/PLAN.md` сам себе противоречил: P1.1 стоял в
   «В работе» с полностью закрытым чек-листом, P1.1b — в «Открыто» с пометкой
   «(закрыт)». Исправлено этой ревизией.
@@ -93,9 +94,9 @@
 - [x] P0.4 keyboards.py + bot.py: меню из caps + tier-секции  (2681b17)
 
 ### P1.1 — триггер компрессии по токенам (закрыт)
-- [x] should_compress() по long_context_threshold * 0.8
-- [x] compress(long_context_threshold=...) kwarg
-- [x] bot.py: _long_context_threshold(session)
+- [x] should_compress() по long_context_threshold * 0.8  (переделано на бюджет)
+- [x] compress(long_context_threshold=...) kwarg  → compress(budget=...)
+- [x] bot.py: _long_context_threshold(session)  → _compression_budget(session)
 - [x] старые тесты compress() → long_context_threshold=0 (bypass триггера)
 - [x] коммит feat(compression)  (369fcd5)
 - ⚠️ поведение при дефолтах — см. N8
