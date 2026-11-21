@@ -1373,6 +1373,7 @@ def _cost_footer(model: str, completion: Completion) -> str:
             completion.input_tokens,
             completion.output_tokens,
             cache_read_tokens=completion.cache_read_tokens,
+            provider=completion.provider,
         )
     if cost is None:
         return ""

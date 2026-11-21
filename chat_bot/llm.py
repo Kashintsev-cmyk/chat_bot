@@ -241,6 +241,8 @@ class Completion:
     # llm/types.py:Usage.cache_write_tokens).
     cache_write_tokens: int = 0
     cost: float | None = None
+    # B7: фактический провайдер ответа (top-level provider), "" если не отдал.
+    provider: str = ""
     # Источники встроенного web search: [{"url": ..., "title": ...}].
     # RouterAI присылает их в choices[0].message.annotations (type=url_citation).
     sources: tuple[dict[str, str], ...] = ()
@@ -357,6 +359,30 @@ def _extract_sources(response: Any) -> tuple[dict[str, str], ...]:
         seen.add(url)
         out.append({"url": str(url), "title": str(citation.get("title") or url)})
     return tuple(out)
+
+
+def _extract_provider(response: Any) -> str:
+    """Фактический провайдер ответа (B7).
+
+    RouterAI кладёт его в ТЕЛО ответа рядом с choices/usage:
+    "provider":"BytePlus" (живой probe 2026-11-22). OpenAI-совместимый SDK
+    может убрать поле в model_extra, а у endpoints то же поле называется
+    provider_name, поэтому перебираем все варианты.
+
+    Пустая строка, если провайдер не отдал: тогда цена считается по /models.
+    """
+    names = ("provider", "provider_name")
+    for key in names:
+        value = getattr(response, key, None)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    extra = getattr(response, "model_extra", None)
+    if isinstance(extra, dict):
+        for key in names:
+            value = extra.get(key)
+            if isinstance(value, str) and value.strip():
+                return value.strip()
+    return ""
 
 
 def _extract_reasoning(response: Any) -> str:
@@ -529,6 +555,7 @@ class LLMClient:
             cost=cost,
             sources=_extract_sources(response) if web_search else (),
             reasoning=_extract_reasoning(response),
+            provider=_extract_provider(response),
         )
 
     async def upload_file(self, filename: str, data: bytes, mime_type: str) -> str:

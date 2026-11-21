@@ -36,7 +36,10 @@ docs/COMPRESSION_COST.md) и всегда зажимается ниже тира
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Any
 
+from chat_bot.model_catalog import catalog
 from chat_bot.models import DEFAULT_CONTEXT_BUDGET, get_model
 
 # Порог по умолчанию: у Claude 5.5 (кроме Haiku) — 100K, тира нет.
@@ -153,12 +156,64 @@ def compression_budget(model: str) -> int:
     return max(min(budget, tier.threshold - TIER_SAFETY_GAP), 1000)
 
 
+def _provider_rate(m: Any, provider: str) -> tuple[float, float, float] | None:
+    """Ставка провайдера ``(вход, выход, кэш-чтение)`` в ₽/1M, либо ``None``.
+
+    ``None`` — считать по ``TARIFFS``: провайдер не передан, не отвечал или его
+    нет в карте ставок модели.
+    """
+    if not provider:
+        return None
+    entry = m.provider_prices.get(provider)
+    if not entry:
+        return None
+    try:
+        return float(entry[0]), float(entry[1]), float(entry[2])
+    except (TypeError, ValueError, IndexError):
+        return None
+
+
+def _tod_factors(
+    m: Any, when: datetime | None = None, provider: str = ""
+) -> tuple[float, float]:
+    """Множители тарифа «время суток» ``(вход, выход)`` для момента ``when`` (UTC).
+
+    Окна принадлежат ФАКТИЧЕСКОМУ провайдеру ответа: множитель применяется
+    только если его база совпадает со ставкой этого провайдера. Без провайдера
+    или без его ставки — плоская цена (1.0, 1.0): чужой множитель на чужой
+    ставке давал бы выдуманную цифру.
+    """
+    if not m.tod_windows or not provider:
+        return 1.0, 1.0
+    rate = _provider_rate(m, provider)
+    if rate is None:
+        return 1.0, 1.0
+    base_price = rate[0]
+    if when is None:
+        when = datetime.now(UTC)
+    elif when.tzinfo is not None:
+        when = when.astimezone(UTC)
+    day = when.strftime("%A").lower()
+    hour = when.hour
+    for days, h_from, h_to, in_f, out_f, base in m.tod_windows:
+        if days is not None and day not in days:
+            continue
+        if not (h_from <= hour < h_to):
+            continue
+        if base <= 0 or abs(base - base_price) > max(1e-9, base_price * 1e-6):
+            return 1.0, 1.0
+        return in_f, out_f
+    return 1.0, 1.0
+
+
 def estimate_cost(
     model: str,
     input_tokens: int,
     output_tokens: int,
     threshold: int | None = None,
     cache_read_tokens: int = 0,
+    provider: str = "",
+    when: datetime | None = None,
 ) -> float | None:
     """Оценка стоимости запроса в ₽. None — тариф модели неизвестен.
 
@@ -176,6 +231,15 @@ def estimate_cost(
     tariff = TARIFFS.get(model)
     if tariff is None:
         return None
+    # B7: ставка и окна tod — фактического провайдера ответа, если известен.
+    info = catalog.get(model)
+    if info is not None:
+        rate = _provider_rate(info, provider)
+        if rate is not None:
+            tariff = Tariff(rate[0], rate[1], rate[2])
+        tod_in, tod_out = _tod_factors(info, when, provider)
+    else:
+        tod_in, tod_out = 1.0, 1.0
     tier = LONG_CONTEXT_TIERS.get(model)
     if tier is None:
         input_factor = 1.0
@@ -192,4 +256,6 @@ def estimate_cost(
     uncached = max(input_tokens, 0) - cached
     input_cost = uncached * tariff.input_price + cached * tariff.cache_read_price
     output_cost = output_tokens * tariff.output_price
-    return (input_cost * input_factor + output_cost * output_factor) / 1_000_000
+    return (
+        input_cost * input_factor * tod_in + output_cost * output_factor * tod_out
+    ) / 1_000_000

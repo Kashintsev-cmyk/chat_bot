@@ -18,7 +18,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 # Все 8 моделей принимают эти уровни (probe подтвердил на 5 уровнях).
 UNIVERSAL_REASONING_LEVELS: tuple[str, ...] = (
@@ -116,6 +116,20 @@ class ModelInfo:
     description: str
     tier: str  # "fast" | "balanced" | "premium"
     capabilities: ModelCapabilities
+
+    # B7: цена в ``/models`` принадлежит ОДНОМУ провайдеру, а фактический
+    # провайдер ответа известен только из тела ответа (top-level ``provider``).
+    # Здесь — карта ``provider_name -> (вход, выход, кэш-чтение)`` в ₽/1M из
+    # ``/models/{id}/endpoints``: только по ней можно взять ЕГО ставку.
+    # Пусто, пока endpoints не получены (тогда считается цена ``/models``).
+    provider_prices: dict[str, tuple[float, float, float]] = field(default_factory=dict)
+    # Окна тарифа «время суток» (``variable_pricings``, type=time-of-day):
+    # ``(дни_utc|None, час_от, час_до, вход_f, выход_f, база_₽/1M)``.
+    # База едет вместе с окном: множитель, посчитанный от ставки одного
+    # провайдера, нельзя применить к ставке другого.
+    tod_windows: tuple[
+        tuple[tuple[str, ...] | None, int, int, float, float, float], ...
+    ] = ()
 
 
 def _caps(

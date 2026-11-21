@@ -30,7 +30,7 @@ logger = logging.getLogger(__name__)
 
 # Версию бампаем при несовместимом изменении полей ModelInfo,
 # чтобы старый кэш не подсовывал дефолты вместо новых полей.
-_CACHE_VERSION = 2
+_CACHE_VERSION = 3
 # Пороги tier по pricing.prompt (₽ за 1M токенов).
 _TIER_FAST_MAX = 15.0
 _TIER_BALANCED_MAX = 200.0
@@ -81,6 +81,21 @@ def _modelinfo_from_dict(data: dict[str, Any]) -> ModelInfo:
         description=data.get("description", ""),
         tier=data.get("tier", "balanced"),
         capabilities=caps,
+        provider_prices={
+            str(name): (float(v[0]), float(v[1]), float(v[2]))
+            for name, v in (data.get("provider_prices") or {}).items()
+        },
+        tod_windows=tuple(
+            (
+                tuple(str(d) for d in w[0]) if w[0] else None,
+                int(w[1]),
+                int(w[2]),
+                float(w[3]),
+                float(w[4]),
+                float(w[5]),
+            )
+            for w in (data.get("tod_windows") or ())
+        ),
     )
 
 
@@ -310,7 +325,102 @@ class ModelCatalog:
             ),
             max_prompt_tokens=min(prompt_limits) if prompt_limits else 0,
         )
-        return replace(info, capabilities=caps)
+        return replace(
+            info,
+            capabilities=caps,
+            # B7: ставки всех провайдеров модели и окна «время суток» с базой
+            # того провайдера, которому окно принадлежит.
+            provider_prices=self._extract_provider_prices(eps),
+            tod_windows=self._extract_tod(eps),
+        )
+
+    @staticmethod
+    def _extract_provider_prices(
+        eps: list[dict[str, Any]],
+    ) -> dict[str, tuple[float, float, float]]:
+        """B7: ставки всех провайдеров модели из endpoints.
+
+        Возвращает ``provider_name -> (вход, выход, кэш-чтение)`` в ₽/1M.
+        Нужно потому, что цена в ``/models`` принадлежит одному провайдеру, а
+        фактический провайдер ответа известен только из тела ответа
+        (top-level ``provider``). Чтобы посчитать по ЕГО ставке, нужна карта.
+
+        Endpoint без ``provider_name`` или без цены входа пропускается:
+        применить такую запись всё равно нельзя.
+        """
+        prices: dict[str, tuple[float, float, float]] = {}
+        for e in eps:
+            name = e.get("provider_name")
+            pricing = e.get("pricing") or {}
+            prompt = pricing.get("prompt")
+            if not isinstance(name, str) or not name.strip() or not prompt:
+                continue
+            try:
+                prompt_rub = float(prompt) * 1_000_000
+                completion_rub = float(pricing.get("completion") or 0.0) * 1_000_000
+                cache_rub = float(pricing.get("input_cache_read") or 0.0) * 1_000_000
+            except (TypeError, ValueError):
+                continue
+            prices[name.strip()] = (
+                round(prompt_rub, 6),
+                round(completion_rub, 6),
+                round(cache_rub, 6),
+            )
+        return prices
+
+    @staticmethod
+    def _extract_tod(
+        eps: list[dict[str, Any]],
+    ) -> tuple[tuple[tuple[str, ...] | None, int, int, float, float, float], ...]:
+        """Окна тарифа «время суток» (``variable_pricings``, type=time-of-day).
+
+        Формат окна: ``(дни_utc|None, час_от, час_до, вход_f, выход_f, база_₽/1M)``.
+
+        ``utc_start``/``utc_end`` приходят в сотнях часов (0, 100, 1400 → 0:00,
+        1:00, 14:00 UTC); ``utc_end == 0`` означает «до конца суток» (24:00).
+        ``utc_days`` — список дней недели или ``None`` (= все дни).
+
+        Множители считаются от базы ТОГО провайдера, которому принадлежит
+        окно, поэтому база едет вместе с окном: применить её к чужой ставке
+        нельзя (см. ``ModelInfo.tod_windows``).
+        """
+        windows: list[tuple[tuple[str, ...] | None, int, int, float, float, float]] = []
+        for e in eps:
+            pricing = e.get("pricing") or {}
+            base_prompt = pricing.get("prompt")
+            base_completion = pricing.get("completion")
+            if not base_prompt:
+                continue
+            for vp in e.get("variable_pricings") or []:
+                if not isinstance(vp, dict) or vp.get("type") != "time-of-day":
+                    continue
+                start = vp.get("utc_start")
+                end = vp.get("utc_end")
+                price = vp.get("prompt")
+                if not isinstance(start, int) or not isinstance(end, int) or not price:
+                    continue
+                in_factor = float(price) / float(base_prompt)
+                out_factor = in_factor
+                completion = vp.get("completion")
+                if completion and base_completion:
+                    out_factor = float(completion) / float(base_completion)
+                days_raw = vp.get("utc_days")
+                days = (
+                    tuple(str(d).lower() for d in days_raw)
+                    if isinstance(days_raw, list) and days_raw
+                    else None
+                )
+                windows.append(
+                    (
+                        days,
+                        start // 100,
+                        (end // 100) if end else 24,
+                        round(in_factor, 6),
+                        round(out_factor, 6),
+                        round(float(base_prompt) * 1_000_000, 6),
+                    )
+                )
+        return tuple(windows)
 
     def _parse_api_response(self, data: Any) -> dict[str, ModelInfo]:
         if not isinstance(data, dict):
@@ -414,6 +524,10 @@ def _model_to_dict(m: ModelInfo) -> dict[str, Any]:
             "max_output_tokens": m.capabilities.max_output_tokens,
             "max_prompt_tokens": m.capabilities.max_prompt_tokens,
         },
+        "provider_prices": {name: list(v) for name, v in m.provider_prices.items()},
+        "tod_windows": [
+            [list(w[0]) if w[0] is not None else None, *w[1:]] for w in m.tod_windows
+        ],
     }
 
 
