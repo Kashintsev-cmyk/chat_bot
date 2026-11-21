@@ -126,21 +126,93 @@ def album_prompt(count: int) -> str:
     )
 
 
+# Теги, которые порождает рендерер (formatting.py) и понимает Telegram.
+_HTML_TAG = re.compile(r"<[^>]+>")
+_TAG_NAME = re.compile(r"</?\s*([a-zA-Z][a-zA-Z0-9]*)")
+# Теги без закрывающей пары: их нельзя «переоткрывать» в следующем чанке.
+_VOID_TAGS = frozenset({"br", "hr", "img"})
+
+
+def _open_tags(segment: str, stack: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """Обновить стек открытых тегов по сегменту.
+
+    `stack` — список `(имя, открывающий_тег)` в порядке открытия. На входе
+    может быть непустым: вызывающий переносит открытые теги из предыдущего
+    чанка, чтобы закрыть их в конце.
+    """
+    for match in _HTML_TAG.finditer(segment):
+        tag = match.group(0)
+        name_match = _TAG_NAME.match(tag)
+        if name_match is None:
+            continue
+        name = name_match.group(1).lower()
+        if tag.startswith("</"):
+            # Закрываем ближайший незакрытый тег с таким именем.
+            for idx in range(len(stack) - 1, -1, -1):
+                if stack[idx][0] == name:
+                    del stack[idx]
+                    break
+        elif not tag.endswith("/>") and name not in _VOID_TAGS:
+            stack.append((name, tag))
+    return stack
+
+
+def _cut_pos(segment: str, budget: int) -> int:
+    """Где резать: перенос строки в пределах бюджета, но не внутри тега."""
+    if budget >= len(segment):
+        return len(segment)
+    cut = segment.rfind("\n", 0, budget + 1)
+    if cut <= 0:
+        cut = budget
+    # Разрез внутри `<...>` породит битый тег в обоих чанках — отступаем к
+    # началу тега целиком (он уйдёт в следующий чанк).
+    last_open = segment.rfind("<", 0, cut)
+    if last_open != -1 and segment.find(">", last_open) >= cut:
+        cut = last_open
+    return cut if cut > 0 else min(budget, len(segment))
+
+
 def split_text(text: str, limit: int = TELEGRAM_LIMIT) -> list[str]:
-    """Разбить текст на куски не длиннее limit, по возможности по переносам строк."""
+    """Разбить HTML-текст на куски не длиннее limit, не ломая разметку.
+
+    Telegram отклоняет сообщение с незакрытым тегом целиком («can't parse
+    entities»), а `_send_answer` на такой ошибке откатывается в plain text —
+    то есть один разорванный `<b>` на границе чанка убивал разметку всего
+    ответа (регресс: `'a'*4090 + '<b>жирный</b>'` давал чанк с `<b>` без
+    закрытия и следующий — с `</b>` без открытия).
+
+    Поэтому чанк закрывается всеми тегами, которые в нём открыты, а
+    следующий начинается с их повторного открытия. Длинные теги считаются
+    в лимит, как и текст: иначе Telegram всё равно отклонит кусок.
+    """
     if limit < 1:
         raise ValueError("limit должен быть >= 1")
     chunks: list[str] = []
     rest = text
-    while len(rest) > limit:
-        cut = rest.rfind("\n", 0, limit + 1)
-        if cut <= 0:
-            cut = limit
-        chunks.append(rest[:cut])
-        rest = rest[cut:].lstrip("\n")
-    if rest or not chunks:
-        chunks.append(rest)
-    return chunks
+    carry: list[tuple[str, str]] = []
+    while True:
+        prefix = "".join(tag for _, tag in carry)
+        budget = limit - len(prefix)
+        if budget < 1:
+            # Патологический случай (открывающие теги сами не влезают) —
+            # отдаём остаток одним куском, чтобы не зациклиться.
+            chunks.append(prefix + rest)
+            return chunks
+        cut = _cut_pos(rest, budget)
+        head, tail = rest[:cut], rest[cut:]
+        stack = _open_tags(head, list(carry))
+        closing = "".join(f"</{name}>" for name, _ in reversed(stack))
+        # Закрывающие теги тоже занимают место — ужимаем, пока не влезет.
+        while len(prefix) + len(head) + len(closing) > limit and cut > 1:
+            cut = _cut_pos(rest, cut - 1)
+            head, tail = rest[:cut], rest[cut:]
+            stack = _open_tags(head, list(carry))
+            closing = "".join(f"</{name}>" for name, _ in reversed(stack))
+        chunks.append(prefix + head + closing)
+        carry = stack
+        rest = tail.lstrip("\n")
+        if not rest:
+            return chunks
 
 
 class BotApp:
@@ -343,6 +415,28 @@ class BotApp:
             await message.answer(
                 kb.verbosity_text(session.settings.verbosity, levels),
                 reply_markup=kb.verbosity_keyboard(session.settings.verbosity, levels),
+                parse_mode="HTML",
+            )
+
+        @router.message(Command("web"))
+        async def on_web(message: Message) -> None:
+            chat_id = self._session_key(message)
+            if chat_id is None:
+                await message.answer(DENIED_TEXT)
+                return
+            session = await self.store.ensure_loaded(chat_id)
+            info = get_model(session.settings.model)
+            if info is None or not info.capabilities.web_search:
+                name = info.title if info is not None else session.settings.model
+                await message.answer(
+                    f"Модель {name} не поддерживает поиск в интернете. "
+                    f"Выберите модель с бейджем 🌐."
+                )
+                return
+            s = session.settings
+            await message.answer(
+                kb.web_search_text(s, self.settings.web_search_engine),
+                reply_markup=kb.web_search_keyboard(s),
                 parse_mode="HTML",
             )
 
@@ -696,6 +790,9 @@ class BotApp:
                     max_tokens=s.max_tokens,
                     reasoning_effort=s.reasoning_effort,
                     verbosity=s.verbosity,
+                    web_search=s.web_search,
+                    web_search_engine=self.settings.web_search_engine,
+                    web_search_max_results=self.settings.web_search_max_results,
                 )
             except asyncio.CancelledError:
                 raise
@@ -730,7 +827,12 @@ class BotApp:
             session.add("assistant", completion.text, self.store.max_history)
 
         answer = completion.text or "(пустой ответ)"
-        footer = _cost_footer(s.model, completion)
+        reasoning = _reasoning_block(completion.reasoning) if s.show_reasoning else ""
+        footer = (
+            reasoning
+            + _cost_footer(s.model, completion)
+            + _sources_footer(completion.sources)
+        )
         chat_id = _chat_id(message)
         if chat_id is not None:
             await self.store.save(chat_id, session)
@@ -1030,6 +1132,40 @@ class BotApp:
                 kb.compression_text(s, bool(session.compression.summary)),
                 kb.compression_keyboard(s),
             )
+        elif data == kb.CB_WEB:
+            info = get_model(s.model)
+            if info is None or not info.capabilities.web_search:
+                await callback.answer(
+                    "Модель не поддерживает поиск в интернете", show_alert=True
+                )
+                return
+            await show(
+                kb.web_search_text(s, self.settings.web_search_engine),
+                kb.web_search_keyboard(s),
+            )
+        elif data == kb.CB_WEB_TOGGLE:
+            s.web_search = not s.web_search
+            await show(
+                kb.web_search_text(s, self.settings.web_search_engine),
+                kb.web_search_keyboard(s),
+            )
+        elif data == kb.CB_REASON:
+            info = get_model(s.model)
+            if info is None or not info.capabilities.reasoning_grading:
+                await callback.answer(
+                    "Модель не поддерживает градацию reasoning", show_alert=True
+                )
+                return
+            await show(
+                kb.reasoning_view_text(s),
+                kb.reasoning_view_keyboard(s),
+            )
+        elif data == kb.CB_REASON_TOGGLE:
+            s.show_reasoning = not s.show_reasoning
+            await show(
+                kb.reasoning_view_text(s),
+                kb.reasoning_view_keyboard(s),
+            )
         elif data == kb.CB_COMPRESS_TOGGLE:
             s.compression_on = not s.compression_on
             await show(
@@ -1247,7 +1383,62 @@ def _cost_footer(model: str, completion: Completion) -> str:
         parts.append(f"cache {completion.cache_read_tokens}")
     if completion.cache_write_tokens > 0:
         parts.append(f"write {completion.cache_write_tokens}")
-    return f"\n\n<blockquote>💰 {' / '.join(parts)} · {cost:.2f}₽</blockquote>"
+    return f"\n\n<blockquote>💰 {' / '.join(parts)} · {_format_cost(cost)}</blockquote>"
+
+
+def _format_cost(cost: float) -> str:
+    """Стоимость в ₽: мелкие суммы не схлопываются в «0.00₽».
+
+    `{cost:.2f}` превращает всё меньше половины копейки в «0.00₽», и дешёвый
+    ход выглядит бесплатным — хотя кэш-хиты на DeepSeek стоят тысячные доли.
+    Два знака оставляем для обычных сумм (привычный вид), а ниже копейки
+    показываем значащие цифры — как `format_cost` в agent-coder.
+    """
+    if cost <= 0:
+        return "0.00₽"
+    if cost < 0.01:
+        # До 6 знаков после запятой, без хвостовых нулей: 0.000400 → 0.0004.
+        trimmed = f"{cost:.6f}".rstrip("0").rstrip(".")
+        return f"{trimmed}₽"
+    return f"{cost:.2f}₽"
+
+
+def _sources_footer(sources: tuple[dict[str, str], ...]) -> str:
+    """Список источников web search под ответом.
+
+    Отдельным блоком, а не в `_cost_footer`: цена — это метрика запроса,
+    а ссылки — часть ответа, и пользователю важно видеть их отдельно.
+
+    Ссылки экранируются: URL и заголовки приходят от провайдера, а не от нас,
+    и `<` в заголовке сломал бы HTML-разметку всего сообщения.
+    """
+    if not sources:
+        return ""
+    lines = ["", "", "🌐 <b>Источники</b>"]
+    for idx, src in enumerate(sources, 1):
+        title = html.escape(src.get("title") or src["url"])
+        url = html.escape(src["url"], quote=True)
+        lines.append(f'{idx}. <a href="{url}">{title}</a>')
+    return "\n".join(lines)
+
+
+def _reasoning_block(reasoning: str) -> str:
+    """Рассуждения модели свёрнутым блоком.
+
+    `<blockquote expandable>` Telegram показывает одной строкой, которую
+    пользователь разворачивает нажатием: рассуждения бывают длиннее ответа и,
+    если показывать их целиком, ответ уезжает за пределы экрана.
+
+    Текст экранируется и НЕ прогоняется через markdown-рендер: модели пишут
+    рассуждения как черновик (обрывки фраз, куски кода, звёздочки), и попытка
+    отформатировать это даёт мусорную разметку.
+    """
+    text = reasoning.strip()
+    if not text:
+        return ""
+    return (
+        f"\n\n<blockquote expandable>💭 {html.escape(text, quote=False)}</blockquote>"
+    )
 
 
 async def _send_answer(message: Message, answer: str, footer: str) -> None:
@@ -1365,6 +1556,7 @@ async def run_bot(settings: Settings) -> None:
                 BotCommand(command="model", description="🤖 Выбрать модель"),
                 BotCommand(command="reasoning", description="💭 Уровень reasoning"),
                 BotCommand(command="verbosity", description="📏 Длина ответа"),
+                BotCommand(command="web", description="🌐 Поиск в интернете"),
                 BotCommand(command="reset", description="♻️ Сбросить настройки"),
                 BotCommand(command="help", description="❓ Помощь"),
             ]

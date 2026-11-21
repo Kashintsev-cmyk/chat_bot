@@ -36,6 +36,9 @@ async def complete_with_ptl_retry(
     verbosity: str = "",
     max_retries: int = PTL_MAX_RETRIES,
     session_id: str = "",
+    web_search: bool = False,
+    web_search_engine: str = "exa",
+    web_search_max_results: int = 5,
     **extra: object,
 ) -> tuple[Completion, list[Message]]:
     """Вызвать llm.complete, при ContextLengthError — дропнуть старые раунды.
@@ -54,6 +57,9 @@ async def complete_with_ptl_retry(
                 reasoning_effort=reasoning_effort,
                 verbosity=verbosity,
                 session_id=session_id,
+                web_search=web_search,
+                web_search_engine=web_search_engine,
+                web_search_max_results=web_search_max_results,
                 **extra,
             )
             return completion, history

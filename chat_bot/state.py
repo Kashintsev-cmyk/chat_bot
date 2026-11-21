@@ -174,6 +174,8 @@ class SessionStore:
             max_tokens=self._defaults.max_tokens,
             compression_on=self._defaults.compression_on,
             keep_recent=self._defaults.keep_recent,
+            web_search=self._defaults.web_search,
+            show_reasoning=self._defaults.show_reasoning,
         )
 
     def _new_session(self, settings: UserSettings | None = None) -> Session:

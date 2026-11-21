@@ -48,6 +48,10 @@ CB_TOKENS = "st:tokens"
 CB_TOKENS_SET = "st:tokens:"  # + число
 CB_COMPRESS = "st:compress"
 CB_COMPRESS_TOGGLE = "st:compress:toggle"
+CB_WEB = "st:web"
+CB_WEB_TOGGLE = "st:web:toggle"
+CB_REASON = "st:reasoning"
+CB_REASON_TOGGLE = "st:reasoning:toggle"
 CB_KEEP = "st:keep"
 CB_KEEP_SET = "st:keep:"  # + число
 CB_SYSTEM = "st:system"
@@ -112,6 +116,12 @@ def settings_text(settings: UserSettings, model: ModelInfo | None, history: int)
     if model is not None and model.capabilities.verbosity:
         lines.append(f"📏 Verbosity: <b>{settings.verbosity or '—'}</b>")
     lines.append(f"📏 Max tokens: <b>{settings.max_tokens}</b>")
+    if model is not None and model.capabilities.web_search:
+        web = "вкл" if settings.web_search else "выкл"
+        lines.append(f"🌐 Web search: <b>{web}</b>")
+    if model is not None and model.capabilities.reasoning_grading:
+        shown = "вкл" if settings.show_reasoning else "выкл"
+        lines.append(f"💭 Показ рассуждений: <b>{shown}</b>")
     lines.append(f"🧾 История: <b>{history}</b> сообщ.")
     lines.append(f"🗜 Сжатие: <b>{compress}</b> (последние {settings.keep_recent})")
     lines.append(f"📝 System prompt: <b>{system}</b>")
@@ -131,6 +141,13 @@ def main_menu_keyboard(model: ModelInfo | None) -> InlineKeyboardMarkup:
     if quick:
         rows.append(quick)
     rows.append([_btn("📏 Max tokens", CB_TOKENS)])
+    extra: list[InlineKeyboardButton] = []
+    if model is not None and model.capabilities.web_search:
+        extra.append(_btn("🌐 Web search", CB_WEB))
+    if model is not None and model.capabilities.reasoning_grading:
+        extra.append(_btn("💭 Рассуждения", CB_REASON))
+    if extra:
+        rows.append(extra)
     rows += [
         [_btn("🗜 Сжатие", CB_COMPRESS), _btn("📝 System prompt", CB_SYSTEM)],
         [_btn("🗂 Сессии", CB_SESSIONS)],
@@ -279,6 +296,55 @@ def compression_keyboard(settings: UserSettings) -> InlineKeyboardMarkup:
             for v in KEEP_RECENT_CHOICES
         ]
     )
+    rows.append([_btn("⬅️ Назад", CB_MENU)])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def web_search_text(settings: UserSettings, engine: str) -> str:
+    state = "включён" if settings.web_search else "выключен"
+    return (
+        "🌐 <b>Поиск в интернете</b>\n\n"
+        f"Статус: <b>{state}</b>\n"
+        f"Движок: <b>{engine}</b>\n\n"
+        "Модель сама ищет в интернете и присылает ссылки на источники. "
+        "Учитывается в стоимости запроса: провайдер тарифицирует поиск "
+        "как входные токены.\n\n"
+        "Движок задаётся в <code>WEB_SEARCH_ENGINE</code>: <code>exa</code> "
+        "дешевле, <code>native</code> тянет полные страницы в контекст "
+        "(в замерах — до 16 раз дороже при том же ответе)."
+    )
+
+
+def web_search_keyboard(settings: UserSettings) -> InlineKeyboardMarkup:
+    toggle = "⏸ Выключить" if settings.web_search else "▶️ Включить"
+    rows: list[list[InlineKeyboardButton]] = [[_btn(toggle, CB_WEB_TOGGLE)]]
+    rows.append([_btn("⬅️ Назад", CB_MENU)])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def reasoning_view_text(settings: UserSettings) -> str:
+    """Экран «показывать рассуждения» — отдельно от уровня reasoning.
+
+    Уровень (graдация усилий) и показ текста рассуждений — разные вещи:
+    первый влияет на работу модели, второй только на то, что видит
+    пользователь. Поэтому и кнопки разные.
+    """
+    state = "включён" if settings.show_reasoning else "выключен"
+    return (
+        "💭 <b>Показ рассуждений</b>\n\n"
+        f"Статус: <b>{state}</b>\n\n"
+        "Модель может возвращать цепочку рассуждений (chain-of-thought). "
+        "Если включить, она появится под ответом свёрнутым блоком — "
+        "его можно развернуть нажатием.\n\n"
+        "Рассуждения бывают длиннее самого ответа, поэтому по умолчанию "
+        "они скрыты. На стоимость это не влияет: токены рассуждений "
+        "провайдер всё равно генерирует и тарифицирует."
+    )
+
+
+def reasoning_view_keyboard(settings: UserSettings) -> InlineKeyboardMarkup:
+    toggle = "⏸ Скрыть" if settings.show_reasoning else "▶️ Показывать"
+    rows: list[list[InlineKeyboardButton]] = [[_btn(toggle, CB_REASON_TOGGLE)]]
     rows.append([_btn("⬅️ Назад", CB_MENU)])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 

@@ -165,6 +165,9 @@ def build_request_kwargs(
     max_tokens: int,
     reasoning_effort: str = "",
     verbosity: str = "",
+    web_search: bool = False,
+    web_search_engine: str = "exa",
+    web_search_max_results: int = 5,
     **extra: Any,
 ) -> dict[str, Any]:
     """Параметры chat.completions.create, отфильтрованные по capabilities.
@@ -174,6 +177,10 @@ def build_request_kwargs(
     - sampling (temperature/top_p/...) — только если в `caps.sampling_controls`.
     - tools/tool_choice — только если `caps.tools`.
     - response_format — только если `caps.structured_outputs`.
+    - `web_search` — встроенный поиск RouterAI, только если `caps.web_search`.
+      Передаётся через `extra_body`: `plugins` — расширение RouterAI, которого
+      нет в сигнатуре `AsyncCompletions.create`. В top-level kwargs SDK падает
+      с `TypeError: unexpected keyword argument 'plugins'`.
     """
     caps = model_info.capabilities
     kwargs: dict[str, Any] = {
@@ -194,6 +201,16 @@ def build_request_kwargs(
         kwargs["reasoning_effort"] = reasoning_effort
     if caps.verbosity and verbosity in caps.verbosity_levels:
         kwargs["verbosity"] = verbosity
+    if web_search and caps.web_search:
+        kwargs["extra_body"] = {
+            "plugins": [
+                {
+                    "id": "web",
+                    "engine": web_search_engine,
+                    "max_results": web_search_max_results,
+                }
+            ]
+        }
     for key in _SAMPLING_PARAMS:
         if key in extra and key in caps.sampling_controls:
             kwargs[key] = extra[key]
@@ -224,6 +241,14 @@ class Completion:
     # llm/types.py:Usage.cache_write_tokens).
     cache_write_tokens: int = 0
     cost: float | None = None
+    # Источники встроенного web search: [{"url": ..., "title": ...}].
+    # RouterAI присылает их в choices[0].message.annotations (type=url_citation).
+    sources: tuple[dict[str, str], ...] = ()
+    # Текст рассуждений модели (chain-of-thought). В SDK такого поля нет:
+    # RouterAI кладёт его в message.model_extra["reasoning"] (probe 2026-11-22:
+    # deepseek-v4.1-flash с reasoning_effort=high вернул «We need answer one
+    # number. 17*23=391…»). Пусто, если провайдер рассуждения не отдал.
+    reasoning: str = ""
 
 
 def _response_error(response: Any) -> str | None:
@@ -291,6 +316,75 @@ def _read_usage(response: Any) -> tuple[int, int, int, int, int, float | None]:
     )
 
 
+def _extract_sources(response: Any) -> tuple[dict[str, str], ...]:
+    """Источники встроенного web search из ``choices[0].message.annotations``.
+
+    RouterAI возвращает список объектов ``Annotation`` (pydantic), у каждого
+    ``type == "url_citation"`` и поля ``url_citation.url`` / ``.title``.
+    Через ``.model_dump()`` это превращается в обычный dict.
+
+    Источники — приятный бонус: провайдер может их не прислать (или сменить
+    схему), и это не должно ломать ответ. Поэтому все обращения защищены.
+    """
+    choices = getattr(response, "choices", None) or []
+    if not choices:
+        return ()
+    message = getattr(choices[0], "message", None)
+    if message is None:
+        return ()
+    annotations = getattr(message, "annotations", None)
+    if not annotations:
+        dump = getattr(message, "model_dump", None)
+        if callable(dump):
+            try:
+                annotations = dump().get("annotations")
+            except Exception:  # pragma: no cover — защита от чужой схемы
+                annotations = None
+    if not annotations:
+        return ()
+    out: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for item in annotations:
+        if not isinstance(item, dict):
+            dump = getattr(item, "model_dump", None)
+            item = dump() if callable(dump) else None
+        if not isinstance(item, dict) or item.get("type") != "url_citation":
+            continue
+        citation = item.get("url_citation") or {}
+        url = citation.get("url")
+        if not url or url in seen:
+            continue
+        seen.add(url)
+        out.append({"url": str(url), "title": str(citation.get("title") or url)})
+    return tuple(out)
+
+
+def _extract_reasoning(response: Any) -> str:
+    """Текст рассуждений модели (chain-of-thought) из ответа RouterAI.
+
+    В SDK `ChatCompletionMessage` такого поля нет — RouterAI кладёт его в
+    `model_extra["reasoning"]`. Живой probe 2026-11-22 (deepseek-v4.1-flash,
+    reasoning_effort=high) вернул именно там: «We need answer one number.
+    17*23=391…». Пробуем также `reasoning_content` — так поле называют
+    OpenAI-совместимые прокси вроде vLLM, и это ничего не стоит.
+
+    Пустая строка, если провайдер рассуждения не отдал: у Claude через
+    RouterAI поле отсутствует, и это нормальный режим, а не ошибка.
+    """
+    choices = getattr(response, "choices", None) or []
+    if not choices:
+        return ""
+    message = getattr(choices[0], "message", None)
+    if message is None:
+        return ""
+    extra = getattr(message, "model_extra", None) or {}
+    for key in ("reasoning", "reasoning_content"):
+        value = extra.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return ""
+
+
 async def _with_retry(
     fn: Callable[[], Awaitable[Any]],
     *,
@@ -334,6 +428,9 @@ class LLMClient:
         reasoning_effort: str = "",
         verbosity: str = "",
         session_id: str = "",
+        web_search: bool = False,
+        web_search_engine: str = "exa",
+        web_search_max_results: int = 5,
         **extra: Any,
     ) -> Completion:
         """Отправить сообщения в модель и вернуть текст, usage и cost.
@@ -344,12 +441,22 @@ class LLMClient:
         `session_id` — ключ sticky-роутинга провайдера: с ним последующие
         запросы диалога идут к тому же провайдеру, который держит наш
         префиксный кэш. Без него кэш промахивается при смене провайдера.
+        `web_search` — встроенный поиск RouterAI (plugins через extra_body).
+        Игнорируется, если модель его не поддерживает (`caps.web_search`).
         """
         info = model if isinstance(model, ModelInfo) else get_model(model)
         if info is None:
             raise LLMError(f"Unknown model: {model}", retryable=False)
         kwargs = build_request_kwargs(
-            info, messages, max_tokens, reasoning_effort, verbosity, **extra
+            info,
+            messages,
+            max_tokens,
+            reasoning_effort,
+            verbosity,
+            web_search=web_search,
+            web_search_engine=web_search_engine,
+            web_search_max_results=web_search_max_results,
+            **extra,
         )
         # Anthropic кэширует только с явным cache_control, а top-level флаг
         # ставит точку в конец запроса (на свежий вопрос) — попаданий ноль.
@@ -420,6 +527,8 @@ class LLMClient:
             cache_read_tokens=cache_read_tokens,
             cache_write_tokens=cache_write_tokens,
             cost=cost,
+            sources=_extract_sources(response) if web_search else (),
+            reasoning=_extract_reasoning(response),
         )
 
     async def upload_file(self, filename: str, data: bytes, mime_type: str) -> str:

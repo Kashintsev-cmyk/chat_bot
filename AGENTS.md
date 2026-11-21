@@ -111,6 +111,22 @@ Bootstrap нового проекта: `agent-coder scaffold --project <name>`.
   берёт `message.from_user.first_name`, экранирует и подставляет
   «Привет, <имя>!»; при пустом имени — нейтральное «Привет!». Имя приходит
   из Telegram, в БД не хранится.
+- Рендеринг ответа: `formatting.to_telegram_html` конвертирует markdown модели в
+  Telegram HTML (код с `class="language-X"`, заголовки, списки, цитаты, курсив,
+  ссылки). Курсив подчёркиваниями (`_x_`) НЕ поддерживается — `read_file`,
+  `snake_case`, `__init__.py` ломались бы.
+- `bot.split_text` режет длинный ответ с учётом HTML: закрывает открытые в чанке
+  теги и переоткрывает их в следующем. Без этого один разорванный `<b>` на
+  границе давал «can't parse entities», и Telegram отклонял кусок целиком.
+- Capabilities: `reasoning` (модель рассуждает) и `reasoning_grading`
+  (=`reasoning_effort` & `reasoning_levels`: провайдер реально принимает уровень)
+  — разные вещи. UI-кнопка `/reasoning` и отправка параметра гейтятся вторым.
+- Web search: `plugins` уходит ТОЛЬКО через `extra_body` (в top-level kwargs SDK
+  падает с `TypeError: unexpected keyword argument 'plugins'`); гейт по
+  `caps.web_search`; движок `exa` по умолчанию — `native` в ~16 раз дороже.
+- Рассуждения модели: RouterAI отдаёт текст в `message.model_extra["reasoning"]`
+  (поля `reasoning_content` в SDK нет). Показ — `show_reasoning` в настройках,
+  блок свёрнутый (`<blockquote expandable>`), экранируется без markdown.
 - Стиль bash-команд и pre-commit gate — `docs/STYLE.md` + `docs/STYLE_EXAMPLES.md`.
 - `check_project_standard` — agent-tool (PLAN/ACT), не CLI и не модуль.
 

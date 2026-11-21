@@ -184,3 +184,100 @@ def test_with_retry_exhausts_attempts():
     with pytest.raises(LLMError):
         asyncio.run(_with_retry(fn, max_attempts=2, base_delay=0.001))
     assert len(calls) == 2
+
+
+# ---------- web search (plugins через extra_body) ----------
+
+
+def test_web_search_goes_to_extra_body():
+    """plugins — расширение RouterAI, SDK не знает его в top-level kwargs.
+
+    В top-level `AsyncCompletions.create` падает с
+    `TypeError: unexpected keyword argument 'plugins'`, поэтому только
+    через extra_body.
+    """
+    m = get_model("anthropic/claude-haiku-5.5")
+    kw = build_request_kwargs(
+        m, [{"role": "user", "content": "hi"}], 4096, web_search=True
+    )
+    assert "plugins" not in kw
+    assert kw["extra_body"]["plugins"] == [
+        {"id": "web", "engine": "exa", "max_results": 5}
+    ]
+
+
+def test_web_search_off_no_plugins():
+    m = get_model("anthropic/claude-haiku-5.5")
+    kw = build_request_kwargs(m, [{"role": "user", "content": "hi"}], 4096)
+    assert "extra_body" not in kw
+
+
+def test_web_search_requires_model_capability():
+    """У DeepSeek поиска нет вовсе — плагин не отправляем (был бы 400)."""
+    m = get_model("deepseek/deepseek-v4.1-flash-1017")
+    assert m.capabilities.web_search is False
+    kw = build_request_kwargs(
+        m, [{"role": "user", "content": "hi"}], 4096, web_search=True
+    )
+    assert "extra_body" not in kw
+
+
+def test_web_search_engine_and_limit_are_configurable():
+    m = get_model("anthropic/claude-haiku-5.5")
+    kw = build_request_kwargs(
+        m,
+        [{"role": "user", "content": "hi"}],
+        4096,
+        web_search=True,
+        web_search_engine="native",
+        web_search_max_results=3,
+    )
+    assert kw["extra_body"]["plugins"][0]["engine"] == "native"
+    assert kw["extra_body"]["plugins"][0]["max_results"] == 3
+
+
+# ---------- источники (url_citation) ----------
+
+
+def _response_with_annotations(annotations):
+    from types import SimpleNamespace
+
+    return SimpleNamespace(
+        choices=[SimpleNamespace(message=SimpleNamespace(annotations=annotations))]
+    )
+
+
+def test_extract_sources_reads_url_citation():
+    from chat_bot.llm import _extract_sources
+
+    sources = _extract_sources(
+        _response_with_annotations(
+            [
+                {"type": "url_citation", "url_citation": {"url": "u1", "title": "T1"}},
+                {"type": "url_citation", "url_citation": {"url": "u2"}},
+            ]
+        )
+    )
+    assert sources == ({"url": "u1", "title": "T1"}, {"url": "u2", "title": "u2"})
+
+
+def test_extract_sources_ignores_other_annotation_types():
+    from chat_bot.llm import _extract_sources
+
+    sources = _extract_sources(
+        _response_with_annotations(
+            [{"type": "file_citation", "url_citation": {"url": "u"}}]
+        )
+    )
+    assert sources == ()
+
+
+def test_extract_sources_deduplicates_and_survives_missing():
+    from chat_bot.llm import _extract_sources
+
+    dup = {"type": "url_citation", "url_citation": {"url": "same", "title": "T"}}
+    assert _extract_sources(_response_with_annotations([dup, dup])) == (
+        {"url": "same", "title": "T"},
+    )
+    assert _extract_sources(_response_with_annotations(None)) == ()
+    assert _extract_sources(_response_with_annotations([])) == ()

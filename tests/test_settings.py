@@ -87,3 +87,29 @@ def test_clamp_all_models_idempotent():
         first = (s.reasoning_effort, s.max_tokens)
         s.clamp_to_model(m)
         assert (s.reasoning_effort, s.max_tokens) == first, mid
+
+
+def test_clamp_disables_web_search_on_model_without_it():
+    """У DeepSeek поиска нет — тумблер обязан сброситься, иначе 400 от провайдера."""
+    m = get_model("deepseek/deepseek-v4-pro-0813")
+    assert m is not None
+    s = _settings(m.id, web_search=True)
+    s.clamp_to_model(m)
+    assert s.web_search is False
+
+
+def test_clamp_keeps_web_search_on_capable_model():
+    m = get_model("anthropic/claude-haiku-5.5")
+    assert m is not None
+    s = _settings(m.id, web_search=True)
+    s.clamp_to_model(m)
+    assert s.web_search is True
+
+
+def test_reset_restores_web_search_default():
+    m = get_model("anthropic/claude-haiku-5.5")
+    assert m is not None
+    defaults = _settings(m.id)
+    s = _settings(m.id, web_search=True)
+    s.reset_to(defaults)
+    assert s.web_search is False

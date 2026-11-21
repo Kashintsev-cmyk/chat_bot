@@ -12,6 +12,12 @@ DEFAULT_BASE_URL = "https://routerai.ru/api/v1"
 DEFAULT_MODEL = "anthropic/claude-sonnet-5.5"
 DEFAULT_SUMMARY_MODEL = "anthropic/claude-haiku-5.5"
 
+# Движки встроенного web search RouterAI. `native` тянет полные страницы в
+# контекст: замер 2026-11-21 на haiku-5.5 дал 20 329 input-токенов (~0.26₽)
+# против 818 у `exa` (~0.04₽) при одинаковом ответе — разница в 16 раз.
+WEB_SEARCH_ENGINES: tuple[str, ...] = ("exa", "native")
+DEFAULT_WEB_SEARCH_ENGINE = "exa"
+
 
 def _parse_int(raw: str, name: str) -> int:
     try:
@@ -43,6 +49,16 @@ def _parse_model(source: Mapping[str, str], name: str, default: str) -> str:
     return value
 
 
+def _parse_engine(raw: str) -> str:
+    """Движок встроенного web search RouterAI."""
+    value = raw.strip().lower() or "exa"
+    if value not in WEB_SEARCH_ENGINES:
+        raise ValueError(
+            f"WEB_SEARCH_ENGINE={raw!r} неизвестен, допустимо: {WEB_SEARCH_ENGINES}"
+        )
+    return value
+
+
 @dataclass(frozen=True)
 class Settings:
     bot_token: str
@@ -60,6 +76,11 @@ class Settings:
     default_max_tokens: int = 4096
     default_compression_on: bool = True
     default_keep_recent: int = 6
+    # Встроенный web search RouterAI: `plugins=[{"id": "web", ...}]` в
+    # extra_body. Передаётся только для моделей с caps.web_search (у DeepSeek
+    # его нет вовсе) и только когда пользователь включил тумблер.
+    web_search_engine: str = DEFAULT_WEB_SEARCH_ENGINE
+    web_search_max_results: int = 5
     # Жёсткий потолок истории (сообщений). Должен быть заметно выше порога
     # сжатия, иначе trim() обрезает раньше, чем триггер сработает: при 40
     # сообщениях эвристика даёт ~23K токенов, а триггер требует 80K —
@@ -115,6 +136,10 @@ class Settings:
             default_max_tokens=max_tokens,
             default_compression_on=compression not in ("0", "false", "no", "off"),
             default_keep_recent=keep_recent,
+            web_search_engine=_parse_engine(source.get("WEB_SEARCH_ENGINE", "")),
+            web_search_max_results=_parse_positive_int(
+                source.get("WEB_SEARCH_MAX_RESULTS", "5"), "WEB_SEARCH_MAX_RESULTS"
+            ),
             max_history=max_history,
             session_db=source.get("SESSION_DB", "").strip(),
             allowed_user_ids=_parse_user_ids(source.get("ALLOWED_USER_IDS", "")),

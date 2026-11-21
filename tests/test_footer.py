@@ -138,3 +138,76 @@ def test_footer_fallback_uses_price_tier_not_compression_threshold() -> None:
     f_above = _cost_footer("openai/gpt-6.1-sol-pro", above)
     assert f"{200_000 * 213.69686 / 1e6:.2f}₽" in f_below
     assert f"{300_000 * 213.69686 / 1e6 * 2:.2f}₽" in f_above
+
+
+# ---------- формат стоимости: мелкие суммы не «0.00₽» ----------
+
+
+def test_format_cost_keeps_sub_kopeck_amounts() -> None:
+    """Регресс: кэш-хит на DeepSeek стоит тысячные, а `{:.2f}` давал 0.00₽.
+
+    Пользователь видел бесплатный запрос, хотя деньги списывались.
+    """
+    from chat_bot.bot import _format_cost
+
+    assert _format_cost(0.0004) == "0.0004₽"
+    assert _format_cost(0.003) == "0.003₽"
+
+
+def test_format_cost_normal_amounts_keep_two_decimals() -> None:
+    from chat_bot.bot import _format_cost
+
+    assert _format_cost(0.05) == "0.05₽"
+    assert _format_cost(42.741372) == "42.74₽"
+
+
+def test_format_cost_zero_is_zero() -> None:
+    from chat_bot.bot import _format_cost
+
+    assert _format_cost(0.0) == "0.00₽"
+
+
+# ---------- источники web search ----------
+
+
+def test_sources_footer_empty_without_sources() -> None:
+    from chat_bot.bot import _sources_footer
+
+    assert _sources_footer(()) == ""
+
+
+def test_sources_footer_renders_links() -> None:
+    from chat_bot.bot import _sources_footer
+
+    footer = _sources_footer(({"url": "https://e.com", "title": "Заголовок"},))
+    assert "Источники" in footer
+    assert '<a href="https://e.com">Заголовок</a>' in footer
+
+
+def test_sources_footer_escapes_provider_text() -> None:
+    """Заголовок приходит от провайдера: `<` сломал бы HTML всего сообщения."""
+    from chat_bot.bot import _sources_footer
+
+    footer = _sources_footer(({"url": "https://e.com/?a=1&b=2", "title": "a<b>"},))
+    assert "&lt;b&gt;" in footer
+    assert "&amp;b=2" in footer
+
+
+# ---------- рассуждения модели ----------
+
+
+def test_reasoning_block_empty_when_no_reasoning() -> None:
+    from chat_bot.bot import _reasoning_block
+
+    assert _reasoning_block("") == ""
+    assert _reasoning_block("   \n ") == ""
+
+
+def test_reasoning_block_is_collapsed_and_escaped() -> None:
+    """Свёрнутый блок: рассуждения бывают длиннее ответа."""
+    from chat_bot.bot import _reasoning_block
+
+    block = _reasoning_block("думаю про a < b")
+    assert "expandable" in block
+    assert "💭" in block
+    assert "a &lt; b" in block

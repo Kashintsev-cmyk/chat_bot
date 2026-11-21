@@ -181,6 +181,8 @@ def dump(
             "max_tokens": settings.max_tokens,
             "compression_on": settings.compression_on,
             "keep_recent": settings.keep_recent,
+            "web_search": settings.web_search,
+            "show_reasoning": settings.show_reasoning,
         },
         "summary": compression.summary,
         # usage основного запроса: переживает рестарт, чтобы триггер сжатия
@@ -251,6 +253,10 @@ def restore(
             setattr(settings, name, value)
     if isinstance(raw_settings.get("compression_on"), bool):
         settings.compression_on = raw_settings["compression_on"]
+    if isinstance(raw_settings.get("web_search"), bool):
+        settings.web_search = raw_settings["web_search"]
+    if isinstance(raw_settings.get("show_reasoning"), bool):
+        settings.show_reasoning = raw_settings["show_reasoning"]
 
     info = get_model(settings.model)
     if info is not None:

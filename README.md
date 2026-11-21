@@ -20,13 +20,16 @@ capability-реестр — `chat_bot/models.py`).
   - verbosity — длина ответа (`low`, `medium`, `high`, `xhigh`, `max`;
     доступные уровни зависят от модели);
   - `max_tokens` — лимит токенов ответа, зажимается под лимит модели;
+  - web search — вкл/выкл встроенного поиска RouterAI (только для моделей с 🌐;
+    у DeepSeek поиска нет вовсе, там кнопка не показывается);
+  - показ рассуждений — выводить ли chain-of-thought модели свёрнутым блоком;
   - сжатие истории — вкл/выкл и сколько последних сообщений оставлять без сжатия;
   - system prompt — ввод текстом;
   - сброс настроек к значениям по умолчанию
 - `/reset` — сброс настроек **и** очистка истории диалога
 - `/new [название]` — создать отдельную сессию, не смешивая историю и сохраняя предыдущую
 - `/sessions` — показать список сессий и вернуться к любой из них
-- `/model`, `/reasoning`, `/verbosity`, `/help` — быстрый доступ без меню
+- `/model`, `/reasoning`, `/verbosity`, `/web`, `/help` — быстрый доступ без меню
 - Любой текст — запрос к выбранной модели с учётом истории
 - Фото и картинки-документы — модель с `vision` их смотрит (`chat_bot/images.py`);
   на модели без `vision` — понятный отказ.
@@ -95,7 +98,36 @@ capability-реестр — `chat_bot/models.py`).
 - `₽` — стоимость: `usage.cost` от RouterAI, fallback — `pricing.estimate_cost`.
 
 Стиль — как `render_usage` в agent-coder (blockquote + компактные `in / out`).
-Реализация: `_cost_footer` в `chat_bot/bot.py`.
+Реализация: `_cost_footer` в `chat_bot/bot.py`. Мелкие суммы не схлопываются в
+«0.00₽»: ниже копейки показываются значащие цифры (`_format_cost`).
+
+Под футером могут идти ещё два блока:
+
+- 🌐 **Источники** — список ссылок, если включён web search и провайдер вернул
+  `message.annotations` с `type=url_citation` (`_sources_footer`);
+- 💭 **Рассуждения** — `chain-of-thought` модели в свёрнутом
+  `<blockquote expandable>`, если пользователь включил их показ
+  (`_reasoning_block`). RouterAI отдаёт текст в `message.model_extra["reasoning"]`
+  — поля `reasoning_content` в SDK нет (probe 2026-11-22: deepseek-v4.1-flash
+  с `reasoning_effort=high` вернул «We need answer one number. 17*23=391…»).
+  Текст экранируется и не прогоняется через markdown: рассуждения — черновик.
+
+### Рендеринг ответа (`chat_bot/formatting.py`)
+
+Модели отвечают markdown-ом, Telegram понимает HTML. Конвертер делает:
+`**жирный**` → `<b>`, `*курсив*` → `<i>`, `` `код` `` → `<code>`,
+```` ```язык ```` → `<pre><code class="language-язык">` (подсветка),
+`# Заголовок` → `<b>`, `- пункт` → `• пункт` (с сохранением отступа),
+`> цитата` → `<blockquote>`, `[текст](url)` → `<a href>`.
+
+Курсив подчёркиваниями (`_текст_`) **не** поддерживается сознательно: в ответах
+про код `read_file`, `snake_case`, `__init__.py` встречаются чаще настоящего
+курсива, и любой такой текст ломался бы.
+
+`bot.split_text` режет длинный ответ под лимит Telegram **с учётом HTML**:
+чанк закрывается всеми открытыми в нём тегами, следующий — переоткрывает их.
+Без этого один разорванный `<b>` на границе давал «can't parse entities», и
+Telegram отклонял кусок целиком — разметка всего ответа терялась.
 
 ### Как считается стоимость (`chat_bot/pricing.py`)
 
@@ -236,7 +268,7 @@ compression_budget(model) = min(caps.context_budget, tier.threshold - TIER_SAFET
       bot.py          # BotApp: команды, callbacks меню, диалог с компрессией
       compression.py  # split_point, should_compress, compress (retry + cooldown), build_context
       config.py       # Settings.from_env с валидацией
-      formatting.py   # разбиение длинных ответов под лимит Telegram
+      formatting.py   # markdown модели → Telegram HTML (код, списки, ссылки, курсив)
       history_archive.py # JSONL-архив выброшенных сжатием сообщений (рядом с SESSION_DB)
       images.py       # загрузка и подготовка картинок под vision-модели
       documents.py    # проверка документных вложений и RouterAI file parts
