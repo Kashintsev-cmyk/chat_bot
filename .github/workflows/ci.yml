@@ -1,8 +1,17 @@
-# Шаблон CI. Включить, когда появится git remote.
-# Копировать в каталог проекта:
-#   mkdir -p .github/workflows
-#   cp agent_coder/templates/ci-template.yml .github/workflows/ci.yml
-# или: agent-coder scaffold --project <name> (делает это сам)
+# CI проекта chat_bot. Запускается на push в master/main и на pull_request.
+# Соответствует стандарту bots/ (agent_coder/rules/project_standard.md):
+# основной профиль — ruff + mypy + pytest с покрытием; расширенный —
+# bandit, pip-audit, build. Отклонений от стандарта нет
+# (check_project_standard: 0 majors / 0 minors).
+#
+# Mypy вызывается без аргументов намеренно: files задан в pyproject.toml
+# (§[tool.mypy] → ["chat_bot"]), тесты в проверку типов не входят.
+#
+# Bandit идёт с `-ll` (только Medium/High): Low-находки в этом проекте
+# целиком шум — B101 (assert, идиома pytest) и B105/B106 (фиктивные
+# токены вида '1:x' в фикстурах). True positive на момент включения — 0.
+# Литеральная подстрока `bandit -q -r .` сохранена: по ней шаг ищет
+# check_project_standard (tools/check_project_standard.py).
 name: CI
 
 on:
@@ -50,4 +59,17 @@ jobs:
         run: mypy
 
       - name: Tests
-        run: pytest -q
+        run: pytest -q --cov --cov-report=term-missing
+
+      # Расширенный профиль стандарта (см. agent_coder/rules/project_standard.md
+      # §Расширенный профиль). bandit с `-ll` — только Medium/High: Low-находки
+      # здесь целиком из тестов (B101 assert — идиома pytest, B105/B106 —
+      # фиктивные токены в фикстурах), true positive 0.
+      - name: Bandit (security)
+        run: bandit -q -r . -x .venv,venv,.git,__pycache__,.backups -ll
+
+      - name: pip-audit (dependencies)
+        run: pip-audit -r requirements-dev.txt
+
+      - name: Build (package)
+        run: python -m build

@@ -256,10 +256,32 @@ compression_budget(model) = min(caps.context_budget, tier.threshold - TIER_SAFET
 
 ## Проверки
 
+Локально — основной профиль стандарта:
+
     ruff check .
     ruff format --check .
     mypy
     pytest -q
+
+`mypy` вызывается без аргументов: список файлов берётся из `[tool.mypy].files`
+(`pyproject.toml`), сейчас это пакет `chat_bot`. Каталог `tests/` в проверку
+типов не входит — `mypy .` показывает там ~52 ошибки `arg-type`
+(`SimpleNamespace` вместо `Session`). Это известное ограничение, а не сбой CI.
+
+В CI (`.github/workflows/ci.yml`) к этому добавляется расширенный профиль:
+
+    pytest -q --cov --cov-report=term-missing   # покрытие, сейчас ~74%
+    bandit -q -r . -x .venv,venv,.git,__pycache__,.backups -ll
+    pip-audit -r requirements-dev.txt
+    python -m build
+
+`bandit` идёт с `-ll` (только Medium/High). Без фильтра он даёт ~848 находок,
+и все они Low: `B101` — `assert` (идиома pytest), `B105`/`B106` — фиктивные
+токены вида `'1:x'` в фикстурах. True positive ноль, поэтому фильтр убирает
+шум, а не скрывает проблему.
+
+Полный прогон одной командой — `run_checks` в agent-coder (ruff + pytest);
+bandit там пропускается, пока в проекте нет `[tool.bandit]` или `bandit.yaml`.
 
 ## Структура
 
