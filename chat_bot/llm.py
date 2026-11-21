@@ -181,7 +181,16 @@ def build_request_kwargs(
         "messages": list(messages),
         "max_tokens": min(max_tokens, caps.max_output_tokens),
     }
-    if caps.reasoning and reasoning_effort in caps.reasoning_levels:
+    # Гейт по caps.reasoning_effort, а не по caps.reasoning: /models отдаёт
+    # АГРЕГАТ supported_parameters по всем провайдерам, и он обещает параметр,
+    # которого нет ни у одного endpoint (у Claude 5.5 и GPT-6* — 0/N).
+    # RouterAI такой параметр молча игнорирует (probe 2026-11-21), поэтому
+    # отправлять его бессмысленно.
+    if (
+        caps.reasoning_effort
+        and reasoning_effort in caps.reasoning_levels
+        and caps.reasoning
+    ):
         kwargs["reasoning_effort"] = reasoning_effort
     if caps.verbosity and verbosity in caps.verbosity_levels:
         kwargs["verbosity"] = verbosity

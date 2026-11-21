@@ -7,15 +7,28 @@ def _settings(model_id: str, **kw) -> UserSettings:
 
 
 def test_clamp_invalid_reasoning_resets_to_first_level():
-    m = get_model("anthropic/claude-haiku-5.5")
+    # DeepSeek — единственная модель с реальной градацией reasoning_effort
+    # (endpoints 2026-11-21: 11/49 у flash, 1/20 у pro; у Claude/GPT — 0/N).
+    m = get_model("deepseek/deepseek-v4.1-flash-1017")
     assert m is not None
     s = _settings(m.id, reasoning_effort="supermax")
     s.clamp_to_model(m)
     assert s.reasoning_effort == "low"
 
 
-def test_clamp_valid_reasoning_unchanged():
+def test_clamp_reasoning_cleared_when_no_grading():
+    """У Claude 5.5 reasoning есть, а градации усилий нет — уровень сбрасывается."""
     m = get_model("anthropic/claude-sonnet-5.5")
+    assert m is not None
+    assert m.capabilities.reasoning is True
+    assert m.capabilities.reasoning_effort is False
+    s = _settings(m.id, reasoning_effort="xhigh")
+    s.clamp_to_model(m)
+    assert s.reasoning_effort == ""
+
+
+def test_clamp_valid_reasoning_unchanged():
+    m = get_model("deepseek/deepseek-v4-pro-0813")
     assert m is not None
     s = _settings(m.id, reasoning_effort="xhigh")
     s.clamp_to_model(m)

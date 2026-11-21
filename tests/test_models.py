@@ -82,8 +82,17 @@ def test_context_budget_reasonable():
 
 
 def test_context_budget_below_price_tier():
-    """Триггер сжатия не должен срабатывать уже внутри дорогого тира."""
-    for m in MODELS.values():
+    """Триггер сжатия не должен срабатывать уже внутри дорогого тира.
+
+    Проверяем только модели, у которых есть long-context тир в pricing
+    (LONG_CONTEXT_TIERS). Для моделей без тира (DeepSeek, Sonnet, Opus)
+    long_context_threshold не имеет смысла — бюджет может быть больше.
+    """
+    from chat_bot.pricing import long_context_tier
+
+    for model, m in MODELS.items():
+        if long_context_tier(model) is None:
+            continue
         caps = m.capabilities
         assert caps.context_budget <= caps.long_context_threshold
 

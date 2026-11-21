@@ -33,6 +33,14 @@ _PTL_DROP_FRACTION = 0.2
 _MAX_FAIL_STREAK = 2
 _COOLDOWN_TURNS = 5  # сколько ходов пропускать сжатие после серии ошибок
 
+# Границы коэффициента «эвристика → шкала провайдера». На вырожденных данных
+# (очень короткий запрос при длинном system-промпте, либо остаток истории
+# сразу после сжатия) отношение last_input/last_estimate улетает в 6-7, и
+# прирост на два сообщения взводил сжатие вдвое раньше порога. Тот же клэмп —
+# в agent-coder/agent/loop.py (RATIO_FLOOR/RATIO_CEIL) и compression.py.
+RATIO_FLOOR = 0.5
+RATIO_CEIL = 2.0
+
 # Зазор между окном суммаризатора и порогом сжатия (как
 # SUMMARY_MIN_CONTEXT_RATIO в agent-coder/agent/compression.py). При <1.25
 # old-блок вплотную подходит к контексту суммаризатора, и живое сжатие
@@ -105,6 +113,12 @@ def effective_tokens(
     запроса, а приращение считается по эвристике и масштабируется на
     отношение факт/эвристика, снятое на том же наборе сообщений.
     Пока факта нет (новая сессия, сразу после сжатия) — коэффициент 1.0.
+
+    Коэффициент зажимается в `[RATIO_FLOOR, RATIO_CEIL]`: на вырожденных
+    данных (очень короткий запрос с длинным system-промптом, либо остаток
+    истории сразу после сжатия) отношение улетает в 6-7, и один «прирост»
+    на 2 сообщения взводил сжатие вдвое раньше порога. Тот же клэмп — в
+    agent-coder/agent/loop.py (RATIO_FLOOR/RATIO_CEIL).
     """
     estimate = estimate_tokens(history)
     if last_input_tokens <= 0:
@@ -113,9 +127,27 @@ def effective_tokens(
     ratio = 1.0
     if last_estimate_tokens > 0:
         ratio = last_input_tokens / last_estimate_tokens
+        ratio = min(max(ratio, RATIO_FLOOR), RATIO_CEIL)
     # Прирост относительно сохранённой оценки — новые сообщения после запроса.
     delta = max(0, estimate - last_estimate_tokens)
     return last_input_tokens + int(delta * ratio)
+
+
+def provider_ratio(last_input_tokens: int = 0, last_estimate_tokens: int = 0) -> float:
+    """Коэффициент «эвристика → шкала провайдера»: last_input / last_estimate.
+
+    Эвристика `estimate_tokens` систематически занижает: в agent-coder на
+    живой сессии она дала 41K там, где провайдер выставил ~79K. Логи
+    сжатия и сообщения пользователю должны показывать калиброванное
+    значение, иначе «сжали 41K» при реальных 79K.
+
+    Клэмп тот же, что в `effective_tokens` (RATIO_FLOOR..RATIO_CEIL).
+    Без факта (новая сессия, сразу после сжатия) — 1.0.
+    """
+    if last_input_tokens <= 0 or last_estimate_tokens <= 0:
+        return 1.0
+    ratio = last_input_tokens / last_estimate_tokens
+    return min(max(ratio, RATIO_FLOOR), RATIO_CEIL)
 
 
 def should_compress(
@@ -246,6 +278,11 @@ async def compress(
     # Оригинал до PTL-урезаний: в архив должен попасть полный текст, иначе
     # архив теряет ровно тот кусок, ради которого его и завели.
     oldest = old
+    # Оценку «до» снимаем, пока в history ещё лежит несжатая часть. В лог
+    # идёт калиброванное значение (шкала провайдера): сырая эвристика
+    # занижает в ~2 раза, и «сжали 41K» при реальных 79K выглядит как ошибка.
+    ratio = provider_ratio(last_input_tokens, last_estimate_tokens)
+    tokens_before = round(estimate_tokens(history) * ratio)
 
     for attempt in range(PTL_MAX_RETRIES + 1):
         prompt_body = _transcript(old)
@@ -271,6 +308,20 @@ async def compress(
         state.fail_streak = 0
         state.last_error = ""
         state.stats.append(f"сжато {len(history)}→{len(recent) + 1}")
+        # Калиброванный размер после сжатия: сводка + оставшиеся сообщения.
+        # Сводку считаем по её тексту, а не через Message: Role — это
+        # Literal["user", "assistant"], system-сообщение в истории сессии не
+        # живёт (оно собирается в build_context из state.summary).
+        summary_tokens = len(state.summary) // _TOKENS_PER_CHAR
+        tokens_after = round((estimate_tokens(recent) + summary_tokens) * ratio)
+        logger.info(
+            "compress: %d сообщений → %d, ~%d → ~%d токенов (ratio=%.2f)",
+            len(history),
+            len(recent) + 1,
+            tokens_before,
+            tokens_after,
+            ratio,
+        )
         _archive_old(archive, oldest)
         return recent
 

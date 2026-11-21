@@ -458,3 +458,74 @@ def test_drop_oldest_rounds_public() -> None:
     dropped = drop_oldest_rounds(h)
     assert len(dropped) < len(h)
     assert len(dropped) >= 2
+
+
+# ---------- калибровка эвристики в шкалу провайдера (порт 8cb3920) ----------
+
+
+def test_provider_ratio_no_fact_defaults_to_one() -> None:
+    """Нет факта провайдера (новая сессия, сразу после сжатия) → 1.0."""
+    from chat_bot.compression import provider_ratio
+
+    assert provider_ratio(0, 0) == 1.0
+
+
+def test_provider_ratio_uses_measured_pair() -> None:
+    from chat_bot.compression import provider_ratio
+
+    assert provider_ratio(79_000, 41_660) == pytest.approx(1.896, rel=1e-3)
+
+
+def test_provider_ratio_clamped() -> None:
+    """Вырожденные отношения отсекаются: эвристика не может врать в 10 раз."""
+    from chat_bot.compression import RATIO_CEIL, RATIO_FLOOR, provider_ratio
+
+    assert provider_ratio(100_000, 1_000) == pytest.approx(RATIO_CEIL)
+    assert provider_ratio(1_000, 100_000) == pytest.approx(RATIO_FLOOR)
+
+
+def test_provider_ratio_ignores_half_measured_pair() -> None:
+    """Ноль в одной половине пары → 1.0, а не деление на ноль."""
+    from chat_bot.compression import provider_ratio
+
+    assert provider_ratio(50_000, 0) == 1.0
+    assert provider_ratio(0, 50_000) == 1.0
+
+
+def test_effective_tokens_ratio_is_clamped() -> None:
+    """Регресс: неограниченный ratio взводил сжатие вдвое раньше порога.
+
+    Если предыдущий запрос был очень коротким (длинный system-промпт, мало
+    истории), отношение факт/эвристика улетало в 6-7, и каждый новый токен
+    истории умножался на это значение.
+    """
+    from chat_bot.compression import effective_tokens, estimate_tokens
+
+    history = _dialog(5)  # 10 сообщений, эвристика ~ несколько десятков
+    est = estimate_tokens(history)
+    assert est > 0
+    # Факт в 7 раз больше эвристики — вырожденный случай.
+    result = effective_tokens(
+        history, last_input_tokens=est * 7, last_estimate_tokens=est
+    )
+    # База — факт (он измерен), прирост 0 (история та же), ratio не раздувает.
+    assert result == est * 7
+
+
+def test_effective_tokens_growth_scaled_by_ratio() -> None:
+    """Прирост истории масштабируется отношением, но не выше RATIO_CEIL."""
+    from chat_bot.compression import RATIO_CEIL, effective_tokens, estimate_tokens
+
+    history = [
+        Message(role="user" if i % 2 == 0 else "assistant", content="x" * 300)
+        for i in range(20)
+    ]
+    est = estimate_tokens(history)
+    assert est == 2000  # 20 * 300 // 3
+    # Прошлый запрос видел историю вдвое короче, а факт провайдера оказался
+    # втрое больше той оценки → ratio=3.0 зажимается к RATIO_CEIL.
+    half = est // 2
+    result = effective_tokens(
+        history, last_input_tokens=3 * half, last_estimate_tokens=half
+    )
+    assert result == 3 * half + int((est - half) * RATIO_CEIL)

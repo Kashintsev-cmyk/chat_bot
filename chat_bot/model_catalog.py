@@ -12,6 +12,7 @@ import json
 import logging
 import os
 import time
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -27,7 +28,9 @@ from chat_bot.models import (
 
 logger = logging.getLogger(__name__)
 
-_CACHE_VERSION = 1
+# Версию бампаем при несовместимом изменении полей ModelInfo,
+# чтобы старый кэш не подсовывал дефолты вместо новых полей.
+_CACHE_VERSION = 2
 # Пороги tier по pricing.prompt (₽ за 1M токенов).
 _TIER_FAST_MAX = 15.0
 _TIER_BALANCED_MAX = 200.0
@@ -61,6 +64,7 @@ def _modelinfo_from_dict(data: dict[str, Any]) -> ModelInfo:
     caps_raw = data.get("capabilities") or {}
     caps = ModelCapabilities(
         reasoning_levels=tuple(caps_raw.get("reasoning_levels") or ()),
+        reasoning_effort=bool(caps_raw.get("reasoning_effort", True)),
         vision=bool(caps_raw.get("vision", False)),
         file_input=bool(caps_raw.get("file_input", False)),
         tools=bool(caps_raw.get("tools", False)),
@@ -68,6 +72,8 @@ def _modelinfo_from_dict(data: dict[str, Any]) -> ModelInfo:
         context_window=int(caps_raw.get("context_window", 0)),
         long_context_threshold=int(caps_raw.get("long_context_threshold", 100_000)),
         context_budget=int(caps_raw.get("context_budget", DEFAULT_CONTEXT_BUDGET)),
+        max_output_tokens=int(caps_raw.get("max_output_tokens", 128_000)),
+        max_prompt_tokens=int(caps_raw.get("max_prompt_tokens", 0)),
     )
     return ModelInfo(
         id=data["id"],
@@ -197,6 +203,11 @@ class ModelCatalog:
             if not parsed:
                 logger.warning("models API returned no matching ids")
                 return False
+            # Точные capability-флаги и лимиты есть только в
+            # /models/{id}/endpoints: /models отдаёт АГРЕГАТ
+            # supported_parameters по всем провайдерам и обещает параметры,
+            # которых нет ни у одного endpoint (agg ⊃ union).
+            await self._refresh_endpoints(c, parsed)
             self._models = parsed
             self._source = "api"
             self._write_cache()
@@ -208,6 +219,98 @@ class ModelCatalog:
         finally:
             if own:
                 await c.close()
+
+    async def _refresh_endpoints(
+        self, client: AsyncOpenAI, models: dict[str, ModelInfo]
+    ) -> None:
+        """Дополнить модели данными из ``/models/{id}/endpoints``.
+
+        Зачем: ``/models`` отдаёт агрегат ``supported_parameters`` по всем
+        провайдерам, поэтому «модель поддерживает параметр» там означает
+        «хоть один провайдер поддерживает». Балансировщик может увести запрос
+        на любой endpoint, так что реальная поддержка — это ПЕРЕСЕЧЕНИЕ.
+
+        Ошибка по отдельной модели не фатальна: остаются данные из ``/models``
+        (как в agent-coder, где это A18).
+        """
+        for mid, info in models.items():
+            try:
+                payload = await client.get(f"/models/{mid}/endpoints", cast_to=dict)
+            except Exception as exc:
+                logger.info("endpoints %r: недоступны (%s)", mid, exc)
+                continue
+            try:
+                models[mid] = self._merge_endpoints(info, payload)
+            except Exception as exc:
+                logger.warning("endpoints %r: разбор не удался (%s)", mid, exc)
+
+    @staticmethod
+    def _endpoint_list(payload: Any) -> list[dict[str, Any]]:
+        """``data`` в ответе endpoints — объект с массивом ``endpoints``."""
+        if not isinstance(payload, dict):
+            return []
+        data = payload.get("data")
+        if not isinstance(data, dict):
+            return []
+        eps = data.get("endpoints")
+        return [e for e in eps if isinstance(e, dict)] if isinstance(eps, list) else []
+
+    def _merge_endpoints(self, info: ModelInfo, payload: Any) -> ModelInfo:
+        """Наложить данные endpoints на модель из ``/models``.
+
+        Capability-флаги — по ПЕРЕСЕЧЕНИЮ endpoint'ов, `web_search` — по
+        ОБЪЕДИНЕНИЮ (важно, есть ли поиск хоть где-то: конкретного
+        провайдера выбирает роутер).
+        """
+        eps = self._endpoint_list(payload)
+        if not eps:
+            return info
+
+        param_sets = [set(e.get("supported_parameters") or []) for e in eps]
+        universal = set.intersection(*param_sets) if param_sets else set()
+
+        web_search = any(
+            "web_search" in (e.get("pricing") or {})
+            or "web_search_options" in (e.get("supported_parameters") or [])
+            for e in eps
+        )
+
+        completion_limits = [
+            e["max_completion_tokens"]
+            for e in eps
+            if isinstance(e.get("max_completion_tokens"), int)
+            and e["max_completion_tokens"] > 0
+        ]
+        prompt_limits = [
+            e["max_prompt_tokens"]
+            for e in eps
+            if isinstance(e.get("max_prompt_tokens"), int)
+            and e["max_prompt_tokens"] > 0
+        ]
+
+        caps = replace(
+            info.capabilities,
+            tools="tools" in universal,
+            reasoning_effort="reasoning_effort" in universal,
+            # Поле называется verbosity_levels (verbosity — свойство-геттер).
+            # Если параметр не принимает НИ один провайдер, уровней нет —
+            # кнопка Verbosity не показывается.
+            verbosity_levels=(
+                info.capabilities.verbosity_levels if "verbosity" in universal else ()
+            ),
+            web_search=web_search,
+            # Уровни reasoning (наличие градации) НЕ обнуляем: reasoning_levels
+            # отвечает на вопрос «модель вообще рассуждает» и рисует бейдж 🧠.
+            # Градация усилий — отдельный флаг reasoning_effort, по нему
+            # гейтятся кнопка /reasoning и отправка параметра.
+            max_output_tokens=(
+                min(completion_limits)
+                if completion_limits
+                else info.capabilities.max_output_tokens
+            ),
+            max_prompt_tokens=min(prompt_limits) if prompt_limits else 0,
+        )
+        return replace(info, capabilities=caps)
 
     def _parse_api_response(self, data: Any) -> dict[str, ModelInfo]:
         if not isinstance(data, dict):
@@ -267,6 +370,15 @@ class ModelCatalog:
             tier=_tier_for_price(prompt_per_m),
             capabilities=ModelCapabilities(
                 reasoning_levels=tuple(levels),
+                # Агрегат /models обещает reasoning_effort почти всем; точное
+                # значение приходит из endpoints (_merge_endpoints). Здесь —
+                # значение fallback'а, чтобы не потерять его между шагами.
+                reasoning_effort=fb.capabilities.reasoning_effort if fb else False,
+                # Уровни verbosity берём из реестра: сам /models их не отдаёт,
+                # а `_merge_endpoints` восстанавливает их отсюда же. Без этой
+                # строки кнопка Verbosity пропадала бы при каждом успешном
+                # обновлении каталога из API.
+                verbosity_levels=fb.capabilities.verbosity_levels if fb else (),
                 vision=vision,
                 file_input=file_input,
                 tools=tools,
@@ -278,6 +390,7 @@ class ModelCatalog:
                 context_budget=fb.capabilities.context_budget
                 if fb
                 else DEFAULT_CONTEXT_BUDGET,
+                max_output_tokens=fb.capabilities.max_output_tokens if fb else 128_000,
             ),
         )
 
@@ -297,6 +410,9 @@ def _model_to_dict(m: ModelInfo) -> dict[str, Any]:
             "context_window": m.capabilities.context_window,
             "long_context_threshold": m.capabilities.long_context_threshold,
             "context_budget": m.capabilities.context_budget,
+            "reasoning_effort": m.capabilities.reasoning_effort,
+            "max_output_tokens": m.capabilities.max_output_tokens,
+            "max_prompt_tokens": m.capabilities.max_prompt_tokens,
         },
     }
 

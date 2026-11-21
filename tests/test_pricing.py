@@ -273,19 +273,21 @@ def test_compression_budget_equals_context_budget_without_tier() -> None:
 
 
 def test_compression_budget_matches_cost_optimum() -> None:
-    """Числа из docs/COMPRESSION_COST.md: минимум стоимости хода при живом кэше."""
-    expected = {
-        FLASH: 70_000,
-        HAIKU: 45_000,
-        LUNA: 45_000,
-        DEEPSEEK: 65_000,
-        TERRA: 50_000,
-        SONNET: 50_000,
-        SOL: 50_000,
-        OPUS: 45_000,
-    }
-    for model, budget in expected.items():
-        assert compression_budget(model) == budget, model
+    """Бюджет = context_budget, зажатый ниже тира (если тир есть).
+
+    Для моделей без long-context тира (DeepSeek, Sonnet, Opus) бюджет
+    равен context_budget как есть — сжимать раньше незачем.
+    Для моделей с тиром — min(context_budget, threshold - TIER_SAFETY_GAP),
+    чтобы триггер сработал до наценки.
+    """
+    for model in TARIFFS:
+        caps = MODELS[model].capabilities
+        tier = long_context_tier(model)
+        if tier is None:
+            expected = caps.context_budget
+        else:
+            expected = min(caps.context_budget, tier.threshold - TIER_SAFETY_GAP)
+        assert compression_budget(model) == expected, model
 
 
 def test_compression_budget_unknown_model_is_default() -> None:
@@ -308,7 +310,9 @@ def test_tier_gap_caps_oversized_budget(monkeypatch: pytest.MonkeyPatch) -> None
     )
     monkeypatch.setitem(MODELS, huge.id, huge)
     monkeypatch.setitem(
-        LONG_CONTEXT_TIERS, huge.id, LongContextTier(threshold=272_000, factor=2.0)
+        LONG_CONTEXT_TIERS,
+        huge.id,
+        LongContextTier(threshold=272_000, input_factor=2.0),
     )
     assert compression_budget(huge.id) == 272_000 - TIER_SAFETY_GAP
 

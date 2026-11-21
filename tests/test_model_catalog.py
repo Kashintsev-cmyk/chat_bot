@@ -180,3 +180,140 @@ def test_write_cache_failure_logs_hint(tmp_path, caplog):
     assert "model cache write failed" in caplog.text
     assert "MODELS_CACHE_DIR" in caplog.text
     assert not (blocker / "chat_bot").exists()
+
+
+# ---------- /models/{id}/endpoints: точные capabilities и лимиты ----------
+
+
+def _endpoint_payload(*endpoints: dict) -> dict:
+    return {"data": {"endpoints": list(endpoints)}}
+
+
+def test_endpoint_list_reads_nested_data() -> None:
+    """`data` в ответе endpoints — объект с массивом `endpoints`, не массив."""
+    cat = mc.ModelCatalog()
+    payload = _endpoint_payload({"supported_parameters": ["tools"]})
+    assert cat._endpoint_list(payload) == [{"supported_parameters": ["tools"]}]
+    assert cat._endpoint_list({"data": [{"x": 1}]}) == []
+    assert cat._endpoint_list(None) == []
+
+
+def test_merge_endpoints_capabilities_use_intersection() -> None:
+    """Балансировщик уводит на любой endpoint → поддержка = ПЕРЕСЕЧЕНИЕ.
+
+    Реальный случай (2026-11-21): агрегат /models обещает reasoning_effort
+    у всех 8 моделей, а у Claude/GPT его нет ни на одном endpoint.
+    """
+    cat = mc.ModelCatalog()
+    info = MODELS["anthropic/claude-haiku-5.5"]
+    payload = _endpoint_payload(
+        {"supported_parameters": ["tools", "reasoning_effort", "verbosity"]},
+        {"supported_parameters": ["tools", "verbosity"]},
+    )
+    merged = cat._merge_endpoints(info, payload)
+    assert merged.capabilities.tools is True
+    assert merged.capabilities.reasoning_effort is False, "пересечение: 1 из 2"
+    assert merged.capabilities.verbosity is True
+
+
+def test_merge_endpoints_web_search_uses_union() -> None:
+    """web_search — ОБЪЕДИНЕНИЕ: важен сам факт поиска, провайдера выберет роутер."""
+    cat = mc.ModelCatalog()
+    info = MODELS["deepseek/deepseek-v4.1-flash-1017"]
+    payload = _endpoint_payload(
+        {"supported_parameters": ["tools"]},
+        {"supported_parameters": ["tools", "web_search_options"]},
+    )
+    merged = cat._merge_endpoints(info, payload)
+    assert merged.capabilities.web_search is True
+
+
+def test_merge_endpoints_keeps_reasoning_levels() -> None:
+    """Градация и наличие reasoning — разные вещи: уровни не обнуляются."""
+    cat = mc.ModelCatalog()
+    info = MODELS["anthropic/claude-haiku-5.5"]
+    merged = cat._merge_endpoints(
+        info, _endpoint_payload({"supported_parameters": ["tools"]})
+    )
+    assert merged.capabilities.reasoning is True
+    assert merged.capabilities.reasoning_effort is False
+    assert merged.capabilities.reasoning_grading is False
+
+
+def test_merge_endpoints_reads_provider_limits() -> None:
+    """max_prompt_tokens меньше окна: у gpt-6* 922K при context 1.05M."""
+    cat = mc.ModelCatalog()
+    info = MODELS["openai/gpt-6-luna-pro"]
+    payload = _endpoint_payload(
+        {"supported_parameters": ["tools"], "max_prompt_tokens": 922_000},
+        {"supported_parameters": ["tools"], "max_prompt_tokens": 980_000},
+    )
+    merged = cat._merge_endpoints(info, payload)
+    # min по провайдерам: считать надо по самому строгому.
+    assert merged.capabilities.max_prompt_tokens == 922_000
+
+
+def test_merge_endpoints_empty_payload_keeps_model() -> None:
+    """Недоступность endpoints не должна ломать каталог (graceful failure)."""
+    cat = mc.ModelCatalog()
+    info = MODELS["anthropic/claude-haiku-5.5"]
+    assert cat._merge_endpoints(info, {}) is info
+    assert cat._merge_endpoints(info, {"data": {}}) is info
+
+
+def test_cache_roundtrip_preserves_new_capability_fields(tmp_path) -> None:
+    """Новые поля проходят через кэш, иначе теряются между рестартами."""
+    cat = mc.ModelCatalog()
+    cat._cache_dir = tmp_path / "chat_bot"
+    cat._cache_ttl_hours = 24
+    cat.load_from_fallback()
+    cat._write_cache()
+
+    fresh = mc.ModelCatalog()
+    fresh._cache_dir = cat._cache_dir
+    fresh._cache_ttl_hours = 24
+    assert fresh.load_from_cache() is True
+
+    haiku = fresh.get("anthropic/claude-haiku-5.5")
+    deepseek = fresh.get("deepseek/deepseek-v4.1-flash-1017")
+    assert haiku is not None and deepseek is not None
+    assert haiku.capabilities.reasoning_effort is False
+    assert deepseek.capabilities.reasoning_effort is True
+
+
+def test_parse_one_keeps_verbosity_levels_from_registry() -> None:
+    """`/models` не отдаёт уровни verbosity — они должны прийти из реестра.
+
+    Регресс: без переноса `verbosity_levels` при каждом успешном обновлении
+    каталога из API кнопка Verbosity пропадала, и `_merge_endpoints` нечего
+    было восстанавливать (там уровни берутся из `info.capabilities`).
+    """
+    known = "anthropic/claude-haiku-5.5"
+    cat = mc.ModelCatalog()
+    parsed = cat._parse_one(
+        {
+            "id": known,
+            "name": "x",
+            "context_length": 1_000_000,
+            "architecture": {"input_modalities": ["text", "image"]},
+            "supported_parameters": ["tools"],
+            "pricing": {"prompt": 1e-05},
+            "pricing_units": {"prompt": "token"},
+        }
+    )
+    assert (
+        parsed.capabilities.verbosity_levels
+        == MODELS[known].capabilities.verbosity_levels
+    )
+    assert parsed.capabilities.verbosity is True
+
+
+def test_merge_endpoints_drops_verbosity_when_no_provider_supports_it() -> None:
+    """Ни один endpoint не принимает verbosity → уровней нет, кнопки нет."""
+    cat = mc.ModelCatalog()
+    info = MODELS["anthropic/claude-haiku-5.5"]
+    merged = cat._merge_endpoints(
+        info, _endpoint_payload({"supported_parameters": ["tools"]})
+    )
+    assert merged.capabilities.verbosity_levels == ()
+    assert merged.capabilities.verbosity is False

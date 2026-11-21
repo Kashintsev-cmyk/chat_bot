@@ -59,10 +59,27 @@ class Tariff:
 
 @dataclass(frozen=True)
 class LongContextTier:
-    """Ценовой тир: выше `threshold` вся ставка умножается на `factor`."""
+    """Ценовой тир по длине промпта.
+
+    Выше `threshold` провайдер пересчитывает ВСЮ ставку, а не только
+    превышение. Множители для входа и выхода РАЗНЫЕ: у OpenAI GPT-6/6.1
+    (>272K) вход ×2, а выход только ×1.5 — если применить входной множитель
+    к выходу, оценка стоимости завышается на четверть.
+    """
 
     threshold: int
-    factor: float
+    input_factor: float
+    # None — множитель выхода равен входному (как у Claude Haiku: ×5/×5).
+    output_factor: float | None = None
+
+    @property
+    def factor(self) -> float:
+        """Множитель входа. Оставлен для обратной совместимости вызовов."""
+        return self.input_factor
+
+    @property
+    def output_multiplier(self) -> float:
+        return self.input_factor if self.output_factor is None else self.output_factor
 
 
 # Цены RouterAI, ₽ за 1M токенов (input / output / cache_read), 2026-11-21.
@@ -79,11 +96,19 @@ TARIFFS: dict[str, Tariff] = {
 
 # Модели, у которых есть тир по длине промпта (`variable_pricings`).
 # Sonnet/Opus — плоская цена; DeepSeek — тир по времени суток, не по длине.
+# Множители раздельные: у OpenAI GPT-6/6.1 выше 272K вход дорожает в 2 раза,
+# а выход — только в 1.5 (endpoints: prompt-threshold, 2026-11-21).
 LONG_CONTEXT_TIERS: dict[str, LongContextTier] = {
-    "anthropic/claude-haiku-5.5": LongContextTier(threshold=100_000, factor=5.0),
-    "openai/gpt-6-luna-pro": LongContextTier(threshold=272_000, factor=2.0),
-    "openai/gpt-6.1-terra-pro": LongContextTier(threshold=272_000, factor=2.0),
-    "openai/gpt-6.1-sol-pro": LongContextTier(threshold=272_000, factor=2.0),
+    "anthropic/claude-haiku-5.5": LongContextTier(threshold=100_000, input_factor=5.0),
+    "openai/gpt-6-luna-pro": LongContextTier(
+        threshold=272_000, input_factor=2.0, output_factor=1.5
+    ),
+    "openai/gpt-6.1-terra-pro": LongContextTier(
+        threshold=272_000, input_factor=2.0, output_factor=1.5
+    ),
+    "openai/gpt-6.1-sol-pro": LongContextTier(
+        threshold=272_000, input_factor=2.0, output_factor=1.5
+    ),
 }
 
 
@@ -110,15 +135,22 @@ def compression_budget(model: str) -> int:
 
     Модель без тира наценки получает бюджет как есть — сжимать её раньше
     незачем, там удорожания за длину промпта нет вовсе.
+
+    Отдельно учитывается лимит ВХОДА провайдера (`max_prompt_tokens`): он
+    может быть меньше окна модели (у GPT-6* окно 1 050 000, а вход — 922 000,
+    остальное зарезервировано под ответ). Бюджет выше этого лимита означал бы
+    гарантированный 400 context-length уже после оплаты промпта.
     """
     info = get_model(model)
     budget = (
         info.capabilities.context_budget if info is not None else DEFAULT_CONTEXT_BUDGET
     )
+    if info is not None and info.capabilities.max_prompt_tokens > 0:
+        budget = min(budget, info.capabilities.max_prompt_tokens - TIER_SAFETY_GAP)
     tier = LONG_CONTEXT_TIERS.get(model)
     if tier is None:
-        return budget
-    return min(budget, tier.threshold - TIER_SAFETY_GAP)
+        return max(budget, 1000)
+    return max(min(budget, tier.threshold - TIER_SAFETY_GAP), 1000)
 
 
 def estimate_cost(
@@ -134,23 +166,30 @@ def estimate_cost(
     дешевле); зажимается к `input_tokens`, больше прочитать нельзя.
 
     `threshold` — явный порог удорожания вместо тира модели; None — взять
-    порог и множитель из `LONG_CONTEXT_TIERS`. Модель без тира наценки не
+    порог и множители из `LONG_CONTEXT_TIERS`. Модель без тира наценки не
     получает ни при каком пороге.
+
+    Множители входа и выхода применяются РАЗДЕЛЬНО: у OpenAI GPT-6/6.1 выше
+    272K вход дорожает вдвое, а выход — в 1.5 раза. Пока вход считался по
+    одному множителю с выходом, оценка на этих моделях завышалась.
     """
     tariff = TARIFFS.get(model)
     if tariff is None:
         return None
     tier = LONG_CONTEXT_TIERS.get(model)
     if tier is None:
-        factor = 1.0
+        input_factor = 1.0
+        output_factor = 1.0
     else:
         limit = tier.threshold if threshold is None else threshold
-        factor = tier.factor if input_tokens > limit else 1.0
+        if input_tokens > limit:
+            input_factor = tier.input_factor
+            output_factor = tier.output_multiplier
+        else:
+            input_factor = 1.0
+            output_factor = 1.0
     cached = min(max(cache_read_tokens, 0), max(input_tokens, 0))
     uncached = max(input_tokens, 0) - cached
-    raw = (
-        uncached * tariff.input_price
-        + cached * tariff.cache_read_price
-        + output_tokens * tariff.output_price
-    )
-    return raw / 1_000_000 * factor
+    input_cost = uncached * tariff.input_price + cached * tariff.cache_read_price
+    output_cost = output_tokens * tariff.output_price
+    return (input_cost * input_factor + output_cost * output_factor) / 1_000_000

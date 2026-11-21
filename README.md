@@ -13,7 +13,10 @@ capability-реестр — `chat_bot/models.py`).
 - `/settings` — меню настроек (кнопками):
   - модель — из capability-реестра, по tier'ам (fast / balanced / premium);
   - reasoning effort — уровень рассуждений (`low`, `medium`, `high`, `xhigh`, `max`;
-    доступные уровни зависят от модели);
+    доступные уровни зависят от модели). Кнопка показывается только там, где
+    провайдер реально принимает параметр (`endpoints.supported_parameters`):
+    у Claude 5.5 и GPT-6* reasoning есть, а градации усилий нет (0/N endpoint'ов),
+    и уровень молча игнорировался бы;
   - verbosity — длина ответа (`low`, `medium`, `high`, `xhigh`, `max`;
     доступные уровни зависят от модели);
   - `max_tokens` — лимит токенов ответа, зажимается под лимит модели;
@@ -27,6 +30,11 @@ capability-реестр — `chat_bot/models.py`).
 - Любой текст — запрос к выбранной модели с учётом истории
 - Фото и картинки-документы — модель с `vision` их смотрит (`chat_bot/images.py`);
   на модели без `vision` — понятный отказ.
+- Альбом (несколько фото одним сообщением): Telegram присылает его как отдельные
+  сообщения с общим `media_group_id`, поэтому бот копит элементы и отправляет
+  **один** запрос со всеми изображениями (`_ALBUM_DEBOUNCE_SEC=1.2`, лимит 10
+  вложений). Без склейки 5 скриншотов = 5 отдельных вопросов и 5 оплаченных
+  запросов, а модель не видела их вместе.
 - Документы: PDF, DOCX, XLSX, PPTX и UTF-8 текстовые файлы (Markdown, TXT,
   JSON/NDJSON/JSONL, CSV/TSV, XML, HTML/HTM, SVG, YAML/YML, PY, SQL, SH).
   Текстовые вложения передаются в запросе как текст, PDF — inline-файлом, а Office
@@ -96,8 +104,8 @@ capability-реестр — `chat_bot/models.py`).
 
 ```
 cost = (uncached_in * input_price
-        + cached_in * cache_read_price
-        + out * output_price) / 1e6 * tier_factor
+        + cached_in * cache_read_price) * tier_in_factor
+       + out * output_price * tier_out_factor
 ```
 
 - `input_price` / `output_price` / `cache_read_price` — ₽ за 1M токенов из
@@ -105,16 +113,18 @@ cost = (uncached_in * input_price
   префиксного кэша, дешевле обычного примерно в 10 раз (Haiku: 1.07 ₽ против
   10.68 ₽), поэтому `cached_in` тарифицируется отдельно. `cached_in`
   зажимается к `in` — больше, чем во входе, прочитать нельзя.
-- `tier_factor` — long-context тир (`variable_pricings`, тип
-  `prompt-threshold`): выше порога провайдер пересчитывает **всю** ставку, а
-  не только превышение. Порог и множитель у моделей РАЗНЫЕ:
+- `tier_in_factor` / `tier_out_factor` — long-context тир (`variable_pricings`,
+  тип `prompt-threshold`): выше порога провайдер пересчитывает **всю** ставку,
+  а не только превышение. Порог и множители у моделей РАЗНЫЕ, причём у OpenAI
+  вход и выход дорожают по-разному — пока применялся один множитель на всё,
+  оценка стоимости завышалась на четверть:
 
-  | Модели | Порог | Множитель |
-  |---|---|---|
-  | Claude Haiku 5.5 | 100K | ×5 |
-  | GPT-6 Luna / GPT-6.1 Terra / Sol | 272K | ×2 |
-  | Claude Sonnet 5.5, Opus 5.5 | — | нет тира, цена плоская |
-  | DeepSeek V4.1 Flash / V4 Pro | — | тир `time-of-day` (по времени суток), не по длине |
+  | Модели | Порог | Вход | Выход |
+  |---|---|---|---|
+  | Claude Haiku 5.5 | 100K | ×5 | ×5 |
+  | GPT-6 Luna / GPT-6.1 Terra / Sol | 272K | ×2 | ×1.5 |
+  | Claude Sonnet 5.5, Opus 5.5 | — | нет тира, цена плоская | — |
+  | DeepSeek V4.1 Flash / V4 Pro | — | тир `time-of-day` (по времени суток), не по длине | — |
 
   Модель без тарифа в `TARIFFS` даёт `cost=None` — цена неизвестна, футер
   не показывает `₽` (это честнее, чем выдуманный ноль).
@@ -123,10 +133,11 @@ cost = (uncached_in * input_price
 
 Триггер сжатия — абсолютный бюджет токенов на историю, а не доля от
 `long_context_threshold`. Бюджет задан per-model в
-`models.ModelCapabilities.context_budget` (45–70K; у всех моделей заметно ниже
-ценового тира и контекстного окна), а `pricing.compression_budget(model)`
-дополнительно зажимает его зазором `TIER_SAFETY_GAP = 20_000` до порога
-подорожания:
+`models.ModelCapabilities.context_budget` (80K–400K: у моделей с дорогим
+long-context тиром он зажат ниже порога, у остальных равен оптимуму по
+стоимости хода), а `pricing.compression_budget(model)` дополнительно зажимает
+его зазором `TIER_SAFETY_GAP = 20_000` до порога подорожания и лимитом входа
+провайдера (`endpoints.max_prompt_tokens`, если он меньше окна модели):
 
 ```python
 compression_budget(model) = min(caps.context_budget, tier.threshold - TIER_SAFETY_GAP)

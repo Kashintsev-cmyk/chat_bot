@@ -103,7 +103,11 @@ def settings_text(settings: UserSettings, model: ModelInfo | None, history: int)
         "⚙️ <b>Настройки</b>\n",
         f"🤖 Модель: <b>{title}</b>",
     ]
-    if model is not None and model.capabilities.reasoning:
+    # Гейт по reasoning_grading, а не по reasoning: градация усилий есть не у
+    # всех reasoning-моделей (2026-11-21: у Claude 5.5 и GPT-6* — 0/N
+    # endpoint'ов). Показывать уровень, который провайдер молча игнорирует,
+    # значит обещать настройку, которой нет.
+    if model is not None and model.capabilities.reasoning_grading:
         lines.append(f"💭 Reasoning: <b>{settings.reasoning_effort or '—'}</b>")
     if model is not None and model.capabilities.verbosity:
         lines.append(f"📏 Verbosity: <b>{settings.verbosity or '—'}</b>")
@@ -116,14 +120,17 @@ def settings_text(settings: UserSettings, model: ModelInfo | None, history: int)
 
 def main_menu_keyboard(model: ModelInfo | None) -> InlineKeyboardMarkup:
     rows: list[list[InlineKeyboardButton]] = [[_btn("🤖 Модель", CB_MODELS)]]
-    if model is not None and model.capabilities.reasoning:
-        row = [_btn("💭 Reasoning", CB_REASONING)]
-        if model.capabilities.verbosity:
-            row.append(_btn("📏 Verbosity", CB_VERBOSITY))
-        rows.append(row)
-        rows.append([_btn("📏 Max tokens", CB_TOKENS)])
-    else:
-        rows.append([_btn("📏 Max tokens", CB_TOKENS)])
+    # Reasoning и verbosity гейтятся НЕЗАВИСИМО: у Claude 5.5 и GPT-6* нет
+    # градации reasoning_effort (0/N endpoint'ов), а verbosity есть — раньше
+    # вторая кнопка пряталась вместе с первой.
+    quick: list[InlineKeyboardButton] = []
+    if model is not None and model.capabilities.reasoning_grading:
+        quick.append(_btn("💭 Reasoning", CB_REASONING))
+    if model is not None and model.capabilities.verbosity:
+        quick.append(_btn("📏 Verbosity", CB_VERBOSITY))
+    if quick:
+        rows.append(quick)
+    rows.append([_btn("📏 Max tokens", CB_TOKENS)])
     rows += [
         [_btn("🗜 Сжатие", CB_COMPRESS), _btn("📝 System prompt", CB_SYSTEM)],
         [_btn("🗂 Сессии", CB_SESSIONS)],

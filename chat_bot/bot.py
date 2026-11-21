@@ -7,7 +7,9 @@ import contextlib
 import html
 import logging
 import re
+from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
+from typing import Any
 
 from aiogram import Bot, Dispatcher, F, Router
 from aiogram.exceptions import TelegramAPIError, TelegramBadRequest
@@ -69,6 +71,59 @@ DENIED_TEXT = "Доступ закрыт."
 DEFAULT_IMAGE_PROMPT = "Что на этом изображении?"
 # Значение session.pending_input, пока бот ждёт новое имя сессии.
 PENDING_SESSION_NAME = "session_name"
+
+# ---------- Пакетная обработка альбомов (media_group) ----------
+#
+# Telegram присылает альбом как НЕСКОЛЬКО отдельных Message с общим
+# `media_group_id` — по одному на элемент. Без склейки первое фото стартует
+# запрос, а остальные приходят в ту же историю по одному: пользователь
+# отправлял 5 скриншотов, а модель разбирала их как 5 разных вопросов
+# (и платил за 5 запросов вместо одного).
+#
+# Telegram не сообщает «альбом закончился» — только отдельные сообщения,
+# поэтому копим и запускаем ОДИН запрос через _ALBUM_DEBOUNCE_SEC после
+# последнего пришедшего.
+_ALBUM_DEBOUNCE_SEC = 1.2
+# Больше в один запрос не влезет по контексту: 10 изображений ≈ 10×~1.6K
+# токенов только на картинки, плюс история диалога.
+_ALBUM_MAX_ITEMS = 10
+
+
+@dataclass
+class _AlbumBuffer:
+    """Накопитель элементов одного альбома."""
+
+    chat_id: int
+    images: list[str] = field(default_factory=list)
+    caption: str = ""
+    # Последнее сообщение альбома: с него отвечаем пользователю.
+    message: Any = None
+    timer: asyncio.Task | None = None
+
+    @property
+    def total(self) -> int:
+        return len(self.images)
+
+
+_albums: dict[str, _AlbumBuffer] = {}
+
+
+def _album_key(message: Message) -> str | None:
+    """Ключ альбома: ``chat_id:media_group_id``. None — не альбом."""
+    group_id = getattr(message, "media_group_id", None)
+    if not group_id:
+        return None
+    chat = getattr(message, "chat", None)
+    chat_id = getattr(chat, "id", 0)
+    return f"{chat_id}:{group_id}"
+
+
+def album_prompt(count: int) -> str:
+    """Текст запроса, когда пользователь не приложил подпись к альбому."""
+    return (
+        f"Посмотри на {count} изображений и учти их все в задаче. "
+        f"Если они относятся к одной проблеме — опиши общее и различия."
+    )
 
 
 def split_text(text: str, limit: int = TELEGRAM_LIMIT) -> list[str]:
@@ -258,8 +313,11 @@ class BotApp:
                 return
             session = await self.store.ensure_loaded(chat_id)
             info = get_model(session.settings.model)
-            if info is None or not info.capabilities.reasoning:
-                await message.answer("Модель не поддерживает reasoning.")
+            if info is None or not info.capabilities.reasoning_grading:
+                name = info.title if info is not None else session.settings.model
+                await message.answer(
+                    f"Модель {name} не поддерживает настройку уровня reasoning."
+                )
                 return
             levels = info.capabilities.reasoning_levels
             await message.answer(
@@ -380,6 +438,25 @@ class BotApp:
             )
             return
 
+        # Альбом (media_group): Telegram присылает каждый элемент отдельным
+        # сообщением. Копим и запускаем ОДИН запрос, иначе 5 скриншотов
+        # превращаются в 5 вопросов и 5 оплаченных запросов.
+        album_key = _album_key(message)
+        if album_key is not None:
+            images = await self._load_images(message)
+            if not images:
+                await message.answer(
+                    "Не удалось получить изображение из Telegram. Попробуйте ещё раз."
+                )
+                return
+            if await self._collect_album_item(album_key, message, images, session):
+                return  # запрос запустит дебаунс-таймер
+            await message.answer(
+                f"⚠️ В альбоме больше {_ALBUM_MAX_ITEMS} файлов — лишние "
+                f"пропущены. Отправьте остальные отдельным сообщением."
+            )
+            return
+
         before = len(session.history)
         session.pending_input = None
         footer = await message.answer("👁 Смотрю изображение…")
@@ -397,6 +474,64 @@ class BotApp:
             session,
             caption or DEFAULT_IMAGE_PROMPT,
             images=images,
+            history_before=before,
+        )
+
+    async def _collect_album_item(
+        self,
+        key: str,
+        message: Message,
+        images: list[str],
+        session: Session,
+    ) -> bool:
+        """Добавить элемент в альбом и (пере)запустить дебаунс.
+
+        Возвращает False, если лимит альбома исчерпан: вызывающий сам скажет
+        пользователю, что элемент отброшен (молча терять вложения нельзя).
+        """
+        buf = _albums.get(key)
+        if buf is None:
+            buf = _AlbumBuffer(chat_id=_chat_id(message) or 0)
+            _albums[key] = buf
+        if buf.total >= _ALBUM_MAX_ITEMS:
+            return False
+        buf.images.append(images[0])
+        caption = (message.caption or "").strip()
+        if caption and not buf.caption:
+            buf.caption = caption
+        buf.message = message
+        if buf.timer is not None:
+            buf.timer.cancel()
+        buf.timer = asyncio.create_task(self._album_debounce(key, session))
+
+        return True
+
+    async def _album_debounce(self, key: str, session: Session) -> None:
+        """Подождать хвост альбома и запустить один запрос.
+
+        Отмена таймера (пришёл следующий элемент) — штатный путь:
+        CancelledError пробрасывается из sleep, и flush не выполняется.
+        """
+        await asyncio.sleep(_ALBUM_DEBOUNCE_SEC)
+        try:
+            await self._flush_album(key, session)
+        except Exception:
+            # Фоновая задача: исключение здесь никто не увидит, а пользователь
+            # остался бы без ответа — логируем.
+            logger.exception("album flush failed (key=%s)", key)
+
+    async def _flush_album(self, key: str, session: Session) -> None:
+        """Отправить накопленный альбом одной задачей и очистить буфер."""
+        buf = _albums.pop(key, None)
+        if buf is None or buf.total == 0 or buf.message is None:
+            return
+        before = len(session.history)
+        session.pending_input = None
+        await self._chat(
+            buf.message,
+            session,
+            buf.caption or album_prompt(buf.total),
+            images=list(buf.images),
             history_before=before,
         )
 
@@ -822,7 +957,14 @@ class BotApp:
             )
         elif data == kb.CB_REASONING:
             info = get_model(s.model)
-            levels = info.capabilities.reasoning_levels if info else ()
+            if info is None or not info.capabilities.reasoning_grading:
+                name = info.title if info is not None else s.model
+                await callback.answer(
+                    f"Модель {name} не поддерживает настройку уровня reasoning",
+                    show_alert=True,
+                )
+                return
+            levels = info.capabilities.reasoning_levels
             await show(
                 kb.reasoning_text(s.reasoning_effort, levels),
                 kb.reasoning_keyboard(s.reasoning_effort, levels),

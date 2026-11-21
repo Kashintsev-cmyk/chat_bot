@@ -39,11 +39,11 @@ class UserSettings:
 
         Инвариант после вызова:
         - reasoning_effort валиден для caps.reasoning_levels (или "" если
-          модель не поддерживает reasoning);
+          модель не поддерживает градацию reasoning);
         - max_tokens ∈ MAX_TOKENS_CHOICES и <= caps.max_output_tokens.
         """
         caps = model.capabilities
-        if not caps.reasoning:
+        if not caps.reasoning or not caps.reasoning_effort:
             self.reasoning_effort = ""
         elif self.reasoning_effort not in caps.reasoning_levels:
             self.reasoning_effort = caps.reasoning_levels[0]

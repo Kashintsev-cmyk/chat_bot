@@ -26,8 +26,27 @@ def test_kwargs_claude_no_sampling():
     )
     assert "temperature" not in kw
     assert "top_p" not in kw
-    assert kw["reasoning_effort"] == "medium"
+    # 2026-11-21 (endpoints): у Haiku reasoning_effort поддерживают 0/5
+    # endpoint'ов, поэтому параметр не отправляется вовсе — агрегат /models
+    # обещал его ошибочно, и он молча игнорировался провайдером.
+    assert "reasoning_effort" not in kw
     assert kw["max_tokens"] == 4096
+
+
+def test_kwargs_reasoning_effort_gated_by_capability():
+    """Параметр уходит только при caps.reasoning_effort=True (11/49 у flash)."""
+    m = get_model("deepseek/deepseek-v4.1-flash-1017")
+    assert m.capabilities.reasoning_effort is True
+    kw = build_request_kwargs(m, [{"role": "user", "content": "hi"}], 4096, "medium")
+    assert kw["reasoning_effort"] == "medium"
+
+    haiku = get_model("anthropic/claude-haiku-5.5")
+    assert haiku.capabilities.reasoning is True  # reasoning есть
+    assert haiku.capabilities.reasoning_effort is False  # а градации нет
+    kw = build_request_kwargs(
+        haiku, [{"role": "user", "content": "hi"}], 4096, "medium"
+    )
+    assert "reasoning_effort" not in kw
 
 
 def test_kwargs_deepseek_keeps_sampling():
