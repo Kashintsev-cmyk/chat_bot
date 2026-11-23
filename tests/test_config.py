@@ -18,6 +18,18 @@ def test_defaults() -> None:
     assert settings.allowed_user_ids == frozenset()
 
 
+def test_legacy_model_ids_are_canonicalized_from_env() -> None:
+    settings = Settings.from_env(
+        {
+            **BASE_ENV,
+            "DEFAULT_MODEL": "openai/gpt-6-luna-pro",
+            "SUMMARY_MODEL": "openai/gpt-6.1-terra-pro",
+        }
+    )
+    assert settings.default_model == "openai/gpt-6-luna"
+    assert settings.summary_model == "openai/gpt-6.1-terra"
+
+
 def test_missing_required_vars() -> None:
     with pytest.raises(ValueError, match="BOT_TOKEN"):
         Settings.from_env({"ROUTERAI_API_KEY": "key"})

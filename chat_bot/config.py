@@ -6,7 +6,7 @@ import os
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
-from chat_bot.models import MODEL_IDS
+from chat_bot.models import MODEL_IDS, canonical_model_id
 
 DEFAULT_BASE_URL = "https://routerai.ru/api/v1"
 DEFAULT_MODEL = "anthropic/claude-sonnet-5.5"
@@ -43,7 +43,7 @@ def _parse_positive_int(raw: str, name: str) -> int:
 
 
 def _parse_model(source: Mapping[str, str], name: str, default: str) -> str:
-    value = source.get(name, default).strip()
+    value = canonical_model_id(source.get(name, default).strip())
     if value not in MODEL_IDS:
         raise ValueError(f"{name}={value!r} нет в каталоге: {MODEL_IDS}")
     return value

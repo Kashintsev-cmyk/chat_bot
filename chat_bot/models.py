@@ -197,9 +197,9 @@ MODELS: dict[str, ModelInfo] = {
             context_budget=80_000,
         ),
     ),
-    "openai/gpt-6-luna-pro": ModelInfo(
-        id="openai/gpt-6-luna-pro",
-        title="GPT-6 Luna Pro",
+    "openai/gpt-6-luna": ModelInfo(
+        id="openai/gpt-6-luna",
+        title="GPT-6 Luna",
         description="Цена как у Haiku, но реальный reasoning и полный toolset.",
         tier="fast",
         capabilities=_caps(
@@ -226,9 +226,9 @@ MODELS: dict[str, ModelInfo] = {
             context_budget=400_000,
         ),
     ),
-    "openai/gpt-6.1-terra-pro": ModelInfo(
-        id="openai/gpt-6.1-terra-pro",
-        title="GPT-6.1 Terra Pro",
+    "openai/gpt-6.1-terra": ModelInfo(
+        id="openai/gpt-6.1-terra",
+        title="GPT-6.1 Terra",
         description="Дорогая, полный toolset, сильный reasoning.",
         tier="balanced",
         capabilities=_caps(
@@ -249,9 +249,9 @@ MODELS: dict[str, ModelInfo] = {
             context_budget=400_000,
         ),
     ),
-    "openai/gpt-6.1-sol-pro": ModelInfo(
-        id="openai/gpt-6.1-sol-pro",
-        title="GPT-6.1 Sol Pro",
+    "openai/gpt-6.1-sol": ModelInfo(
+        id="openai/gpt-6.1-sol",
+        title="GPT-6.1 Sol",
         description="Топовая OpenAI. Дорогая, полный toolset.",
         tier="balanced",
         capabilities=_caps(
@@ -276,6 +276,11 @@ MODELS: dict[str, ModelInfo] = {
 }
 
 MODEL_IDS: tuple[str, ...] = tuple(MODELS)
+LEGACY_MODEL_IDS: dict[str, str] = {
+    "openai/gpt-6-luna-pro": "openai/gpt-6-luna",
+    "openai/gpt-6.1-terra-pro": "openai/gpt-6.1-terra",
+    "openai/gpt-6.1-sol-pro": "openai/gpt-6.1-sol",
+}
 TIERS: tuple[str, ...] = ("fast", "balanced", "premium")
 TIER_TITLES: dict[str, str] = {
     "fast": "🚀 Быстрые",
@@ -284,12 +289,17 @@ TIER_TITLES: dict[str, str] = {
 }
 
 
+def canonical_model_id(model_id: str) -> str:
+    """Вернуть актуальный ID модели для сохранённых legacy-настроек."""
+    return LEGACY_MODEL_IDS.get(model_id, model_id)
+
+
 def get_model(model_id: str) -> ModelInfo | None:
-    return MODELS.get(model_id)
+    return MODELS.get(canonical_model_id(model_id))
 
 
 def model_index(model_id: str) -> int | None:
     try:
-        return list(MODELS).index(model_id)
+        return list(MODELS).index(canonical_model_id(model_id))
     except ValueError:
         return None

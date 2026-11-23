@@ -2,6 +2,7 @@ from chat_bot.models import (
     MODEL_IDS,
     MODELS,
     TIERS,
+    canonical_model_id,
     get_model,
 )
 
@@ -17,6 +18,16 @@ def test_unique_ids():
 def test_valid_tier():
     for m in MODELS.values():
         assert m.tier in TIERS
+
+
+def test_legacy_model_ids_resolve_to_current_models():
+    for legacy_id, model in (
+        ("openai/gpt-6-luna-pro", "openai/gpt-6-luna"),
+        ("openai/gpt-6.1-terra-pro", "openai/gpt-6.1-terra"),
+        ("openai/gpt-6.1-sol-pro", "openai/gpt-6.1-sol"),
+    ):
+        assert canonical_model_id(legacy_id) == model
+        assert get_model(legacy_id) is get_model(model)
 
 
 def test_all_models_have_reasoning():
@@ -61,7 +72,7 @@ def test_premium_is_opus_only():
 
 
 def test_sol_pro_in_balanced():
-    assert MODELS["openai/gpt-6.1-sol-pro"].tier == "balanced"
+    assert MODELS["openai/gpt-6.1-sol"].tier == "balanced"
 
 
 def test_long_context_threshold_reasonable():

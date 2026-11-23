@@ -182,7 +182,7 @@ def test_completion_defaults_cache_write_to_zero() -> None:
 async def test_complete_non_anthropic_omits_cache_control() -> None:
     client, fake = _client_with(_ok_response())
     await client.complete(
-        model="openai/gpt-6-luna-pro",
+        model="openai/gpt-6-luna",
         messages=[{"role": "user", "content": "hi"}],
         max_tokens=64,
     )

@@ -33,7 +33,7 @@ SHORT_DESCRIPTION = (
 # Показывается на пустом экране «Начать» до первого /start.
 DESCRIPTION = (
     "Чат с восемью LLM через RouterAI: Claude Haiku / Sonnet / Opus 5.5, "
-    "GPT-6 Luna Pro, GPT-6.1 Terra / Sol Pro, DeepSeek V4.1 Flash и V4 Pro.\n"
+    "GPT-6 Luna, GPT-6.1 Terra / Sol, DeepSeek V4.1 Flash и V4 Pro.\n"
     "\n"
     "— текст — ответ модели с учётом истории диалога;\n"
     "— сессии по темам с переименованием и удалением;\n"

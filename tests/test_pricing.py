@@ -32,9 +32,9 @@ from chat_bot.pricing import (
 HAIKU = "anthropic/claude-haiku-5.5"
 SONNET = "anthropic/claude-sonnet-5.5"
 OPUS = "anthropic/claude-opus-5.5"
-LUNA = "openai/gpt-6-luna-pro"
-TERRA = "openai/gpt-6.1-terra-pro"
-SOL = "openai/gpt-6.1-sol-pro"
+LUNA = "openai/gpt-6-luna"
+TERRA = "openai/gpt-6.1-terra"
+SOL = "openai/gpt-6.1-sol"
 FLASH = "deepseek/deepseek-v4.1-flash-1017"
 DEEPSEEK = "deepseek/deepseek-v4-pro-0813"
 

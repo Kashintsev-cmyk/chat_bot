@@ -32,7 +32,7 @@ from typing import TYPE_CHECKING, Any
 
 from chat_bot.compression import CompressionState
 from chat_bot.messages import Message
-from chat_bot.models import get_model
+from chat_bot.models import canonical_model_id, get_model
 from chat_bot.settings import UserSettings
 
 if TYPE_CHECKING:
@@ -238,8 +238,10 @@ def restore(
     )
     # Модель могла исчезнуть из реестра между версиями — тогда оставляем дефолт.
     model = raw_settings.get("model")
-    if isinstance(model, str) and get_model(model) is not None:
-        settings.model = model
+    if isinstance(model, str):
+        model = canonical_model_id(model)
+        if get_model(model) is not None:
+            settings.model = model
     system = raw_settings.get("system")
     if isinstance(system, str):
         settings.system = system

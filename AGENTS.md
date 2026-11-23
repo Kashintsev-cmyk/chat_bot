@@ -64,7 +64,7 @@ Bootstrap нового проекта: `agent-coder scaffold --project <name>`.
 
 - Telegram-бот на aiogram 3, LLM через OpenAI-совместимый RouterAI
   (`AsyncOpenAI` + `base_url`), 8 моделей в capability-реестре (`chat_bot/models.py`): Claude Haiku/Sonnet/Opus 5.5,
-  GPT-6 Luna Pro, GPT-6.1 Terra/Sol Pro, DeepSeek V4.1 Flash / V4 Pro.
+  GPT-6 Luna, GPT-6.1 Terra/Sol, DeepSeek V4.1 Flash / V4 Pro.
   Capabilities (reasoning/vision/tools/web/sampling) — из probe'а
   RouterAI 2026-11-16, см. `docs/PLAN.md` §Известные ограничения.
 - Секреты: `BOT_TOKEN`, `ROUTERAI_API_KEY` — из `.env`; в коде и `pyproject.toml`

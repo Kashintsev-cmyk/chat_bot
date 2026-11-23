@@ -128,6 +128,17 @@ def test_restore_falls_back_to_default_model_when_unknown() -> None:
     assert restored.settings.model == MODEL_IDS[0]
 
 
+def test_restore_migrates_legacy_model_id() -> None:
+    legacy_id = "openai/gpt-6.1-sol-pro"
+    current_id = "openai/gpt-6.1-sol"
+    raw = _dump(_settings(legacy_id))
+
+    restored = restore(raw, _settings(), 40)
+
+    assert restored is not None
+    assert restored.settings.model == current_id
+
+
 def test_restore_truncates_history_to_max_history() -> None:
     history = [Message(role="user", content=str(i)) for i in range(10)]
     restored = restore(_dump(history=history), _settings(), 3)

@@ -243,7 +243,7 @@ def test_merge_endpoints_keeps_reasoning_levels() -> None:
 def test_merge_endpoints_reads_provider_limits() -> None:
     """max_prompt_tokens меньше окна: у gpt-6* 922K при context 1.05M."""
     cat = mc.ModelCatalog()
-    info = MODELS["openai/gpt-6-luna-pro"]
+    info = MODELS["openai/gpt-6-luna"]
     payload = _endpoint_payload(
         {"supported_parameters": ["tools"], "max_prompt_tokens": 922_000},
         {"supported_parameters": ["tools"], "max_prompt_tokens": 980_000},

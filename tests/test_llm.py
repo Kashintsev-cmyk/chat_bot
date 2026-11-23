@@ -119,7 +119,7 @@ def test_kwargs_tools_only_if_supported():
 
 
 def test_kwargs_stop_passes_through():
-    m = _model("openai/gpt-6-luna-pro")
+    m = _model("openai/gpt-6-luna")
     kw = build_request_kwargs(
         m,
         [{"role": "user", "content": "hi"}],

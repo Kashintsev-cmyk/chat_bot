@@ -89,11 +89,11 @@ class LongContextTier:
 TARIFFS: dict[str, Tariff] = {
     "deepseek/deepseek-v4.1-flash-1017": Tariff(5.288997, 29.383318, 0.293833),
     "anthropic/claude-haiku-5.5": Tariff(10.684843, 53.424215, 1.068484),
-    "openai/gpt-6-luna-pro": Tariff(10.684843, 53.424215, 1.068484),
+    "openai/gpt-6-luna": Tariff(10.684843, 53.424215, 1.068484),
     "deepseek/deepseek-v4-pro-0813": Tariff(19.74559, 59.23677, 0.628269),
-    "openai/gpt-6.1-terra-pro": Tariff(106.84843, 534.24215, 5.342422),
+    "openai/gpt-6.1-terra": Tariff(106.84843, 534.24215, 5.342422),
     "anthropic/claude-sonnet-5.5": Tariff(213.69686, 1068.4843, 10.684843),
-    "openai/gpt-6.1-sol-pro": Tariff(213.69686, 1068.4843, 10.684843),
+    "openai/gpt-6.1-sol": Tariff(213.69686, 1068.4843, 10.684843),
     "anthropic/claude-opus-5.5": Tariff(427.39372, 2136.9686, 21.369686),
 }
 
@@ -103,13 +103,13 @@ TARIFFS: dict[str, Tariff] = {
 # а выход — только в 1.5 (endpoints: prompt-threshold, 2026-11-21).
 LONG_CONTEXT_TIERS: dict[str, LongContextTier] = {
     "anthropic/claude-haiku-5.5": LongContextTier(threshold=100_000, input_factor=5.0),
-    "openai/gpt-6-luna-pro": LongContextTier(
+    "openai/gpt-6-luna": LongContextTier(
         threshold=272_000, input_factor=2.0, output_factor=1.5
     ),
-    "openai/gpt-6.1-terra-pro": LongContextTier(
+    "openai/gpt-6.1-terra": LongContextTier(
         threshold=272_000, input_factor=2.0, output_factor=1.5
     ),
-    "openai/gpt-6.1-sol-pro": LongContextTier(
+    "openai/gpt-6.1-sol": LongContextTier(
         threshold=272_000, input_factor=2.0, output_factor=1.5
     ),
 }

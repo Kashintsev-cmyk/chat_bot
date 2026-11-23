@@ -178,7 +178,7 @@ async def test_complete_anthropic_anchors_system_when_nothing_else_stable() -> N
 async def test_complete_non_anthropic_has_no_anchor() -> None:
     client, fake = _client_with(_ok_response())
     await client.complete(
-        model="openai/gpt-6-luna-pro",
+        model="openai/gpt-6-luna",
         messages=[{"role": "user", "content": "hi"}],
         max_tokens=64,
     )

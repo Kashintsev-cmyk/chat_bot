@@ -25,7 +25,7 @@ MIN_TOTAL = 10  # минимум сообщений, при котором во�
 MIN_OLD_SHARE = 0.2  # если старая часть меньше этой доли — сжатие не выгодно
 _TOKENS_PER_CHAR = 3  # грубая эвристика: 1 токен ≈ 3 символа (RU+EN)
 # Изображение не считается по символам: в content его нет. Замер на живом
-# RouterAI: 8x8 PNG = 30 prompt-токенов у Claude и 1507 у GPT-6 Luna Pro.
+# RouterAI: 8x8 PNG = 30 prompt-токенов у Claude и 1507 у GPT-6 Luna.
 # Берём с запасом — недооценка ломает триггер компрессии.
 _TOKENS_PER_IMAGE = 1_600
 PTL_MAX_RETRIES = 3

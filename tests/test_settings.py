@@ -76,9 +76,9 @@ def test_clamp_all_models_idempotent():
         "anthropic/claude-opus-5.5",
         "deepseek/deepseek-v4.1-flash-1017",
         "deepseek/deepseek-v4-pro-0813",
-        "openai/gpt-6-luna-pro",
-        "openai/gpt-6.1-terra-pro",
-        "openai/gpt-6.1-sol-pro",
+        "openai/gpt-6-luna",
+        "openai/gpt-6.1-terra",
+        "openai/gpt-6.1-sol",
     ):
         m = get_model(mid)
         assert m is not None

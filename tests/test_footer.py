@@ -26,7 +26,7 @@ def test_footer_with_reasoning() -> None:
         reasoning_tokens=200,
         cost=0.05,
     )
-    footer = _cost_footer("openai/gpt-6-luna-pro", c)
+    footer = _cost_footer("openai/gpt-6-luna", c)
     assert "🧠 200" in footer
 
 
@@ -51,7 +51,7 @@ def test_footer_reasoning_and_cache_order() -> None:
         cache_read_tokens=8,
         cost=0.01,
     )
-    footer = _cost_footer("openai/gpt-6-luna-pro", c)
+    footer = _cost_footer("openai/gpt-6-luna", c)
     # in → out → 🧠 → cache → cost
     i_in = footer.index("in 10")
     i_out = footer.index("out 20")
@@ -134,8 +134,8 @@ def test_footer_fallback_uses_price_tier_not_compression_threshold() -> None:
     """У OpenAI ценовой тир 272K: 200K input наценки не даёт, 300K — даёт ×2."""
     below = Completion(text="ok", input_tokens=200_000, output_tokens=0, cost=None)
     above = Completion(text="ok", input_tokens=300_000, output_tokens=0, cost=None)
-    f_below = _cost_footer("openai/gpt-6.1-sol-pro", below)
-    f_above = _cost_footer("openai/gpt-6.1-sol-pro", above)
+    f_below = _cost_footer("openai/gpt-6.1-sol", below)
+    f_above = _cost_footer("openai/gpt-6.1-sol", above)
     assert f"{200_000 * 213.69686 / 1e6:.2f}₽" in f_below
     assert f"{300_000 * 213.69686 / 1e6 * 2:.2f}₽" in f_above
 
