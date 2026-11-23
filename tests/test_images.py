@@ -258,22 +258,22 @@ def test_vision_switch_keyboard_excludes_current() -> None:
 
 def test_vision_switch_keyboard_only_vision_models() -> None:
     markup = kb.vision_switch_keyboard(get_model("deepseek/deepseek-v4-pro-0813"))
-    callbacks = [b.callback_data for row in markup.inline_keyboard for b in row]
-    from chat_bot.models import MODEL_IDS
+    callbacks = [b.callback_data or "" for row in markup.inline_keyboard for b in row]
+    from chat_bot.models import MODEL_IDS, MODELS
 
     for cb in callbacks:
         idx = int(cb.rsplit(":", 1)[1])
-        assert get_model(MODEL_IDS[idx]).capabilities.vision  # type: ignore[union-attr]
+        assert MODELS[MODEL_IDS[idx]].capabilities.vision
 
 
 def test_vision_switch_keyboard_prefers_same_tier() -> None:
     current = get_model("deepseek/deepseek-v4-pro-0813")  # balanced
     markup = kb.vision_switch_keyboard(current)
     first = markup.inline_keyboard[0][0]
-    idx = int(first.callback_data.rsplit(":", 1)[1])
-    from chat_bot.models import MODEL_IDS
+    idx = int((first.callback_data or "").rsplit(":", 1)[1])
+    from chat_bot.models import MODEL_IDS, MODELS
 
-    assert get_model(MODEL_IDS[idx]).tier == "balanced"  # type: ignore[union-attr]
+    assert MODELS[MODEL_IDS[idx]].tier == "balanced"
 
 
 def test_vision_unsupported_text_mentions_model() -> None:

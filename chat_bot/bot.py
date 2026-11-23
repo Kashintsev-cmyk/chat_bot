@@ -311,24 +311,16 @@ class BotApp:
 
         @router.message(Command("export"))
         async def on_export(message: Message) -> None:
-            """Выгрузить каждую сессию чата отдельным Markdown-файлом (в памяти)."""
+            """Выгрузить активную сессию чата Markdown-файлом (в памяти)."""
             chat_id = self._session_key(message)
             if chat_id is None:
                 await message.answer(DENIED_TEXT)
                 return
             await self.store.ensure_loaded(chat_id)
-            now = datetime.now(UTC)
-            active_id = self.store.active_id(chat_id)
-            for item in self.store.list_sessions(chat_id):
-                body = render_session_markdown(
-                    item, active=item.id == active_id, exported_at=now
-                )
-                document = BufferedInputFile(
-                    body.encode("utf-8"), filename=session_filename(item, now)
-                )
-                await message.answer_document(
-                    document, caption=f"📄 Сессия «{item.name}»"
-                )
+            await message.answer_document(
+                self._export_active_document(chat_id),
+                caption=f"📄 Сессия «{self.store.active_name(chat_id)}»",
+            )
 
         @router.message(Command("rename"))
         async def on_rename(message: Message) -> None:
@@ -1044,6 +1036,13 @@ class BotApp:
         elif data == kb.CB_CLOSE:
             await msg.delete()
             await callback.answer()
+        elif data == kb.CB_EXPORT:
+            # Файл шлём новым сообщением: меню остаётся на месте.
+            await msg.answer_document(
+                self._export_active_document(chat_id),
+                caption=f"📄 Сессия «{self.store.active_name(chat_id)}»",
+            )
+            await callback.answer()
         elif data == kb.CB_ABOUT:
             await show(texts.about_text(), kb.start_menu_keyboard())
         elif data == kb.CB_HELP:
@@ -1276,6 +1275,16 @@ class BotApp:
                 ),
                 parse_mode="HTML",
             )
+
+    def _export_active_document(self, chat_id: int) -> BufferedInputFile:
+        """Markdown активной сессии в памяти — для /export и кнопки «Скачать»."""
+        now = datetime.now(UTC)
+        active_id = self.store.active_id(chat_id)
+        item = next(i for i in self.store.list_sessions(chat_id) if i.id == active_id)
+        body = render_session_markdown(item, active=True, exported_at=now)
+        return BufferedInputFile(
+            body.encode("utf-8"), filename=session_filename(item, now)
+        )
 
     async def _apply_rename(
         self,

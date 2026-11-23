@@ -243,7 +243,7 @@ async def test_context_length_error_still_wins() -> None:
 
     exc = BadRequestError(
         "maximum context length exceeded",
-        response=SimpleNamespace(
+        response=SimpleNamespace(  # type: ignore[arg-type]
             status_code=400,
             headers={},
             request=SimpleNamespace(method="POST", url="http://x"),

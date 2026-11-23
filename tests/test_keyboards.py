@@ -1,4 +1,6 @@
 from chat_bot.keyboards import (
+    CB_CLOSE,
+    CB_EXPORT,
     main_menu_keyboard,
     model_card_text,
     models_keyboard,
@@ -50,6 +52,20 @@ def test_main_menu_always_has_max_tokens():
 def test_main_menu_none_still_renders():
     rows = _flat_rows(main_menu_keyboard(None))
     assert len(rows) > 0
+
+
+def test_main_menu_has_export_button():
+    kb = main_menu_keyboard(None)
+    callbacks = [btn.callback_data for row in kb.inline_keyboard for btn in row]
+    assert CB_EXPORT in callbacks
+
+
+def test_main_menu_uses_two_columns():
+    """Меню в два столбца: в каждой строке не больше двух кнопок, кроме «Закрыть»."""
+    kb = main_menu_keyboard(get_model("anthropic/claude-haiku-5.5"))
+    widths = [len(row) for row in kb.inline_keyboard]
+    assert max(widths) == 2
+    assert kb.inline_keyboard[-1][0].callback_data == CB_CLOSE
 
 
 def test_models_keyboard_has_tier_headers():

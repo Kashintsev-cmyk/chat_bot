@@ -9,13 +9,21 @@ from chat_bot.llm import (
     build_request_kwargs,
     is_context_length_error,
 )
-from chat_bot.models import get_model
+from chat_bot.models import ModelInfo, get_model
+
+
+def _model(model_id: str) -> ModelInfo:
+    """Модель из реестра; в тестах неизвестный id — ошибка, а не None."""
+    m = get_model(model_id)
+    assert m is not None, model_id
+    return m
+
 
 # ---------- build_request_kwargs ----------
 
 
 def test_kwargs_claude_no_sampling():
-    m = get_model("anthropic/claude-haiku-5.5")
+    m = _model("anthropic/claude-haiku-5.5")
     kw = build_request_kwargs(
         m,
         [{"role": "user", "content": "hi"}],
@@ -35,12 +43,12 @@ def test_kwargs_claude_no_sampling():
 
 def test_kwargs_reasoning_effort_gated_by_capability():
     """Параметр уходит только при caps.reasoning_effort=True (11/49 у flash)."""
-    m = get_model("deepseek/deepseek-v4.1-flash-1017")
+    m = _model("deepseek/deepseek-v4.1-flash-1017")
     assert m.capabilities.reasoning_effort is True
     kw = build_request_kwargs(m, [{"role": "user", "content": "hi"}], 4096, "medium")
     assert kw["reasoning_effort"] == "medium"
 
-    haiku = get_model("anthropic/claude-haiku-5.5")
+    haiku = _model("anthropic/claude-haiku-5.5")
     assert haiku.capabilities.reasoning is True  # reasoning есть
     assert haiku.capabilities.reasoning_effort is False  # а градации нет
     kw = build_request_kwargs(
@@ -50,7 +58,7 @@ def test_kwargs_reasoning_effort_gated_by_capability():
 
 
 def test_kwargs_deepseek_keeps_sampling():
-    m = get_model("deepseek/deepseek-v4.1-flash-1017")
+    m = _model("deepseek/deepseek-v4.1-flash-1017")
     kw = build_request_kwargs(
         m,
         [{"role": "user", "content": "hi"}],
@@ -65,7 +73,7 @@ def test_kwargs_deepseek_keeps_sampling():
 
 
 def test_kwargs_invalid_reasoning_dropped():
-    m = get_model("anthropic/claude-haiku-5.5")
+    m = _model("anthropic/claude-haiku-5.5")
     kw = build_request_kwargs(
         m,
         [{"role": "user", "content": "hi"}],
@@ -76,7 +84,7 @@ def test_kwargs_invalid_reasoning_dropped():
 
 
 def test_kwargs_empty_reasoning_dropped():
-    m = get_model("anthropic/claude-haiku-5.5")
+    m = _model("anthropic/claude-haiku-5.5")
     kw = build_request_kwargs(
         m,
         [{"role": "user", "content": "hi"}],
@@ -87,7 +95,7 @@ def test_kwargs_empty_reasoning_dropped():
 
 
 def test_kwargs_max_tokens_clamped():
-    m = get_model("anthropic/claude-haiku-5.5")
+    m = _model("anthropic/claude-haiku-5.5")
     kw = build_request_kwargs(
         m,
         [{"role": "user", "content": "hi"}],
@@ -98,7 +106,7 @@ def test_kwargs_max_tokens_clamped():
 
 
 def test_kwargs_tools_only_if_supported():
-    m = get_model("anthropic/claude-haiku-5.5")
+    m = _model("anthropic/claude-haiku-5.5")
     tools = [{"type": "function", "function": {"name": "x"}}]
     kw = build_request_kwargs(
         m,
@@ -111,7 +119,7 @@ def test_kwargs_tools_only_if_supported():
 
 
 def test_kwargs_stop_passes_through():
-    m = get_model("openai/gpt-6-luna-pro")
+    m = _model("openai/gpt-6-luna-pro")
     kw = build_request_kwargs(
         m,
         [{"role": "user", "content": "hi"}],
@@ -196,7 +204,7 @@ def test_web_search_goes_to_extra_body():
     `TypeError: unexpected keyword argument 'plugins'`, поэтому только
     через extra_body.
     """
-    m = get_model("anthropic/claude-haiku-5.5")
+    m = _model("anthropic/claude-haiku-5.5")
     kw = build_request_kwargs(
         m, [{"role": "user", "content": "hi"}], 4096, web_search=True
     )
@@ -207,14 +215,14 @@ def test_web_search_goes_to_extra_body():
 
 
 def test_web_search_off_no_plugins():
-    m = get_model("anthropic/claude-haiku-5.5")
+    m = _model("anthropic/claude-haiku-5.5")
     kw = build_request_kwargs(m, [{"role": "user", "content": "hi"}], 4096)
     assert "extra_body" not in kw
 
 
 def test_web_search_requires_model_capability():
     """У DeepSeek поиска нет вовсе — плагин не отправляем (был бы 400)."""
-    m = get_model("deepseek/deepseek-v4.1-flash-1017")
+    m = _model("deepseek/deepseek-v4.1-flash-1017")
     assert m.capabilities.web_search is False
     kw = build_request_kwargs(
         m, [{"role": "user", "content": "hi"}], 4096, web_search=True
@@ -223,7 +231,7 @@ def test_web_search_requires_model_capability():
 
 
 def test_web_search_engine_and_limit_are_configurable():
-    m = get_model("anthropic/claude-haiku-5.5")
+    m = _model("anthropic/claude-haiku-5.5")
     kw = build_request_kwargs(
         m,
         [{"role": "user", "content": "hi"}],

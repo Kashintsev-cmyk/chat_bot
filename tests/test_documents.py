@@ -50,6 +50,7 @@ def test_prepare_pdf_and_build_inline_file_part() -> None:
     part = pdf_file_part(document)
     assert part["type"] == "file"
     file = part["file"]
+    assert isinstance(file, dict)
     assert file["filename"] == "report.pdf"
     assert file["file_data"].startswith("data:application/pdf;base64,")
 

@@ -26,14 +26,14 @@ def test_all_models_have_reasoning():
 
 
 def test_deepseek_pro_text_only():
-    m = get_model("deepseek/deepseek-v4-pro-0813")
+    m = MODELS["deepseek/deepseek-v4-pro-0813"]
     assert not m.capabilities.vision
     assert not m.capabilities.file_input
     assert not m.capabilities.web_search
 
 
 def test_deepseek_flash_no_file_no_web():
-    m = get_model("deepseek/deepseek-v4.1-flash-1017")
+    m = MODELS["deepseek/deepseek-v4.1-flash-1017"]
     assert m.capabilities.vision
     assert not m.capabilities.file_input
     assert not m.capabilities.web_search
@@ -61,7 +61,7 @@ def test_premium_is_opus_only():
 
 
 def test_sol_pro_in_balanced():
-    assert get_model("openai/gpt-6.1-sol-pro").tier == "balanced"
+    assert MODELS["openai/gpt-6.1-sol-pro"].tier == "balanced"
 
 
 def test_long_context_threshold_reasonable():

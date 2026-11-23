@@ -53,6 +53,7 @@ CB_WEB_TOGGLE = "st:web:toggle"
 CB_REASON = "st:reasoning"
 CB_REASON_TOGGLE = "st:reasoning:toggle"
 CB_KEEP = "st:keep"
+CB_EXPORT = "st:export"  # скачать активную сессию (.md)
 CB_KEEP_SET = "st:keep:"  # + число
 CB_SYSTEM = "st:system"
 CB_SYSTEM_SET = "st:system:set"
@@ -128,33 +129,37 @@ def settings_text(settings: UserSettings, model: ModelInfo | None, history: int)
     return "\n".join(lines)
 
 
+def _grid(
+    buttons: list[InlineKeyboardButton], cols: int = 2
+) -> list[list[InlineKeyboardButton]]:
+    """Раскладка кнопок по столбцам: меньше строк, меню занимает меньше места."""
+    return [buttons[i : i + cols] for i in range(0, len(buttons), cols)]
+
+
 def main_menu_keyboard(model: ModelInfo | None) -> InlineKeyboardMarkup:
-    rows: list[list[InlineKeyboardButton]] = [[_btn("🤖 Модель", CB_MODELS)]]
     # Reasoning и verbosity гейтятся НЕЗАВИСИМО: у Claude 5.5 и GPT-6* нет
     # градации reasoning_effort (0/N endpoint'ов), а verbosity есть — раньше
     # вторая кнопка пряталась вместе с первой.
-    quick: list[InlineKeyboardButton] = []
+    buttons: list[InlineKeyboardButton] = [_btn("🤖 Модель", CB_MODELS)]
     if model is not None and model.capabilities.reasoning_grading:
-        quick.append(_btn("💭 Reasoning", CB_REASONING))
+        buttons.append(_btn("💭 Reasoning", CB_REASONING))
     if model is not None and model.capabilities.verbosity:
-        quick.append(_btn("📏 Verbosity", CB_VERBOSITY))
-    if quick:
-        rows.append(quick)
-    rows.append([_btn("📏 Max tokens", CB_TOKENS)])
-    extra: list[InlineKeyboardButton] = []
+        buttons.append(_btn("📏 Verbosity", CB_VERBOSITY))
+    buttons.append(_btn("📏 Max tokens", CB_TOKENS))
     if model is not None and model.capabilities.web_search:
-        extra.append(_btn("🌐 Web search", CB_WEB))
+        buttons.append(_btn("🌐 Web search", CB_WEB))
     if model is not None and model.capabilities.reasoning_grading:
-        extra.append(_btn("💭 Рассуждения", CB_REASON))
-    if extra:
-        rows.append(extra)
-    rows += [
-        [_btn("🗜 Сжатие", CB_COMPRESS), _btn("📝 System prompt", CB_SYSTEM)],
-        [_btn("🗂 Сессии", CB_SESSIONS)],
-        [_btn("🧹 Очистить историю", CB_HISTORY_CLEAR)],
-        [_btn("♻️ Сбросить настройки", CB_RESET)],
-        [_btn("✖️ Закрыть", CB_CLOSE)],
+        buttons.append(_btn("💭 Рассуждения", CB_REASON))
+    buttons += [
+        _btn("🗜 Сжатие", CB_COMPRESS),
+        _btn("📝 System prompt", CB_SYSTEM),
+        _btn("🗂 Сессии", CB_SESSIONS),
+        _btn("📥 Скачать сессию", CB_EXPORT),
+        _btn("🧹 Очистить историю", CB_HISTORY_CLEAR),
+        _btn("♻️ Сбросить настройки", CB_RESET),
     ]
+    rows = _grid(buttons)
+    rows.append([_btn("✖️ Закрыть", CB_CLOSE)])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 

@@ -37,7 +37,8 @@ async def _noop(*args: Any, **kwargs: Any) -> None:
     return None
 
 
-def _session() -> SimpleNamespace:
+def _session() -> Any:
+    """Двойник сессии: тесты передают его вместо Session (только нужные поля)."""
     return SimpleNamespace(history=[], pending_input=None, settings=None)
 
 

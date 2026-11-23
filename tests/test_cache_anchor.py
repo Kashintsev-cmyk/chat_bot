@@ -92,7 +92,7 @@ def test_anchor_stable_count_zero_changes_nothing() -> None:
 
 def test_anchor_skips_empty_content() -> None:
     """У assistant с tool_calls content=None — кэшировать у него нечего."""
-    messages = [
+    messages: list[dict[str, Any]] = [
         {"role": "user", "content": "вопрос"},
         {"role": "assistant", "content": None},
     ]

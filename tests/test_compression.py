@@ -395,10 +395,11 @@ async def test_compress_without_archive_still_works() -> None:
 
 async def test_compress_not_triggered_does_not_archive() -> None:
     """Ниже порога сжатие не идёт — и архив не трогаем."""
-    from chat_bot.compression import Archiver
-
     calls: list[int] = []
-    archiver: Archiver = lambda msgs: calls.append(len(msgs)) or len(msgs)  # noqa: E731
+
+    def archiver(msgs):
+        calls.append(len(msgs))
+        return len(msgs)
 
     async def fake(model: str, msgs: list[dict[str, str]], mt: int) -> str:
         return "не должно вызваться"

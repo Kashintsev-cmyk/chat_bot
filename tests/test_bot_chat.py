@@ -10,7 +10,7 @@ import pytest
 from chat_bot.bot import BotApp
 from chat_bot.config import Settings
 from chat_bot.llm import Completion, build_request_kwargs
-from chat_bot.models import get_model
+from chat_bot.models import MODELS, get_model
 from chat_bot.settings import UserSettings
 from chat_bot.state import SessionStore
 
@@ -111,8 +111,8 @@ async def test_verbosity_reaches_request_kwargs() -> None:
 
     call = dict(llm.calls[0])
     kwargs = build_request_kwargs(
-        get_model(call.pop("model")), call.pop("messages"), **call
-    )  # type: ignore[arg-type]
+        MODELS[call.pop("model")], call.pop("messages"), **call
+    )
     assert kwargs["verbosity"] == "xhigh"
 
 
