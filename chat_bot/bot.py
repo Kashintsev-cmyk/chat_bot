@@ -8,6 +8,7 @@ import html
 import logging
 import re
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -16,6 +17,7 @@ from aiogram.exceptions import TelegramAPIError, TelegramBadRequest
 from aiogram.filters import Command, CommandStart
 from aiogram.types import (
     BotCommand,
+    BufferedInputFile,
     CallbackQuery,
     InlineKeyboardMarkup,
     Message,
@@ -33,6 +35,7 @@ from chat_bot.documents import (
     pdf_file_part,
     prepare_document,
 )
+from chat_bot.export import render_session_markdown, session_filename
 from chat_bot.formatting import to_telegram_html
 from chat_bot.images import (
     SUPPORTED_MIMES,
@@ -305,6 +308,27 @@ class BotApp:
                 return
             await self.store.ensure_loaded(chat_id)
             await self._show_sessions(message, chat_id)
+
+        @router.message(Command("export"))
+        async def on_export(message: Message) -> None:
+            """Выгрузить каждую сессию чата отдельным Markdown-файлом (в памяти)."""
+            chat_id = self._session_key(message)
+            if chat_id is None:
+                await message.answer(DENIED_TEXT)
+                return
+            await self.store.ensure_loaded(chat_id)
+            now = datetime.now(UTC)
+            active_id = self.store.active_id(chat_id)
+            for item in self.store.list_sessions(chat_id):
+                body = render_session_markdown(
+                    item, active=item.id == active_id, exported_at=now
+                )
+                document = BufferedInputFile(
+                    body.encode("utf-8"), filename=session_filename(item, now)
+                )
+                await message.answer_document(
+                    document, caption=f"📄 Сессия «{item.name}»"
+                )
 
         @router.message(Command("rename"))
         async def on_rename(message: Message) -> None:
@@ -1551,6 +1575,7 @@ async def run_bot(settings: Settings) -> None:
                 BotCommand(command="settings", description="⚙️ Настройки"),
                 BotCommand(command="new", description="🆕 Новая сессия"),
                 BotCommand(command="sessions", description="🗂 Мои сессии"),
+                BotCommand(command="export", description="📄 Экспорт в Markdown"),
                 BotCommand(command="rename", description="✏️ Переименовать сессию"),
                 BotCommand(command="delete", description="🗑 Удалить сессию"),
                 BotCommand(command="cancel", description="✖️ Отменить ввод"),
