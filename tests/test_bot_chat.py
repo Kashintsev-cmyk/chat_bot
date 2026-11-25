@@ -132,3 +132,12 @@ async def test_verbosity_survives_model_switch() -> None:
 
     assert llm.calls[0]["model"] == "openai/gpt-6.1-sol"
     assert llm.calls[0]["verbosity"] == "high"
+
+
+def test_export_document_has_utf8_bom_and_readable_russian() -> None:
+    app, _ = _app(RecordingLLM())
+
+    document = app._export_active_document(UID)
+
+    assert document.data.startswith(b"\xef\xbb\xbf")
+    assert "# Сессия: Основная" in document.data.decode("utf-8-sig")

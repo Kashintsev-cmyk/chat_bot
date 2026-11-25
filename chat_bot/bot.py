@@ -1283,7 +1283,7 @@ class BotApp:
         item = next(i for i in self.store.list_sessions(chat_id) if i.id == active_id)
         body = render_session_markdown(item, active=True, exported_at=now)
         return BufferedInputFile(
-            body.encode("utf-8"), filename=session_filename(item, now)
+            body.encode("utf-8-sig"), filename=session_filename(item, now)
         )
 
     async def _apply_rename(
