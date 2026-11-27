@@ -23,10 +23,11 @@ class RecordingLLM:
 
     def __init__(self) -> None:
         self.calls: list[dict[str, Any]] = []
+        self.completion = Completion(text="ok")
 
     async def complete(self, **kwargs: Any) -> Completion:
         self.calls.append(kwargs)
-        return Completion(text="ok")
+        return self.completion
 
     async def close(self) -> None:
         return None
@@ -67,6 +68,29 @@ def _settings() -> Settings:
 def _app(llm: RecordingLLM) -> tuple[BotApp, SessionStore]:
     store = SessionStore(defaults=UserSettings(model=MODEL), max_history=100)
     return BotApp(_settings(), store, llm), store  # type: ignore[arg-type]
+
+
+@pytest.mark.asyncio
+async def test_empty_completion_is_not_saved_and_previous_history_is_kept() -> None:
+    llm = RecordingLLM()
+    llm.completion = Completion(text="  ", input_tokens=10, output_tokens=2, cost=0.1)
+    app, store = _app(llm)
+    session = store.get(UID)
+    session.add("assistant", "предыдущий ответ", store.max_history)
+    message = FakeMessage()
+
+    await app._chat(
+        message,  # type: ignore[arg-type]
+        session,
+        "новый вопрос",
+        history_before=len(session.history),
+    )
+
+    assert [(item.role, item.content) for item in session.history] == [
+        ("assistant", "предыдущий ответ")
+    ]
+    assert message.answers == ["Модель вернула пустой ответ. Попробуйте ещё раз."]
+    assert len(llm.calls) == 1  # пустой ответ не запускает платный автоповтор
 
 
 @pytest.mark.asyncio

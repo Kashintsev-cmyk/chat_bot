@@ -243,6 +243,8 @@ class Completion:
     cost: float | None = None
     # B7: фактический провайдер ответа (top-level provider), "" если не отдал.
     provider: str = ""
+    response_id: str = ""
+    finish_reason: str = ""
     # Источники встроенного web search: [{"url": ..., "title": ...}].
     # RouterAI присылает их в choices[0].message.annotations (type=url_citation).
     sources: tuple[dict[str, str], ...] = ()
@@ -536,7 +538,13 @@ class LLMClient:
         choices = getattr(response, "choices", None)
         if not choices:
             raise LLMError("провайдер вернул пустой ответ без choices", retryable=False)
-        content = choices[0].message.content or ""
+        choice = choices[0]
+        message = getattr(choice, "message", None)
+        content = getattr(message, "content", None) or ""
+        reasoning = _extract_reasoning(response)
+        tool_calls = getattr(message, "tool_calls", None) or []
+        finish_reason = str(getattr(choice, "finish_reason", None) or "")
+        response_id = str(getattr(response, "id", None) or "")
         (
             input_tokens,
             output_tokens,
@@ -545,6 +553,22 @@ class LLMClient:
             cache_write_tokens,
             cost,
         ) = _read_usage(response)
+        if not content.strip():
+            logger.warning(
+                "empty LLM content: model=%s provider=%s response_id=%s "
+                "finish_reason=%s in=%d out=%d reasoning_tokens=%d "
+                "reasoning_chars=%d tool_calls=%d cost=%s",
+                info.id,
+                _extract_provider(response) or "unknown",
+                response_id or "unknown",
+                finish_reason or "unknown",
+                input_tokens,
+                output_tokens,
+                reasoning_tokens,
+                len(reasoning),
+                len(tool_calls),
+                cost,
+            )
         return Completion(
             text=content,
             input_tokens=input_tokens,
@@ -554,8 +578,10 @@ class LLMClient:
             cache_write_tokens=cache_write_tokens,
             cost=cost,
             sources=_extract_sources(response) if web_search else (),
-            reasoning=_extract_reasoning(response),
+            reasoning=reasoning,
             provider=_extract_provider(response),
+            response_id=response_id,
+            finish_reason=finish_reason,
         )
 
     async def upload_file(self, filename: str, data: bytes, mime_type: str) -> str:

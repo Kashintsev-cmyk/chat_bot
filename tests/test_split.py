@@ -4,11 +4,32 @@ from __future__ import annotations
 
 import pytest
 
-from chat_bot.bot import split_text
+from chat_bot.bot import TELEGRAM_LIMIT, _send_answer, split_text
 
 
 def test_short_text_single_chunk() -> None:
     assert split_text("привет", limit=10) == ["привет"]
+
+
+@pytest.mark.asyncio
+async def test_send_answer_delivers_all_chunks_within_telegram_limit() -> None:
+    class FakeMessage:
+        sent: list[str]
+
+        def __init__(self) -> None:
+            self.sent = []
+
+        async def answer(self, text: str, **kwargs: object) -> None:
+            self.sent.append(text)
+
+    message = FakeMessage()
+    text = "x" * 9000
+
+    await _send_answer(message, text, "")  # type: ignore[arg-type]
+
+    assert len(message.sent) == 3
+    assert all(len(chunk) <= TELEGRAM_LIMIT for chunk in message.sent)
+    assert "".join(message.sent) == text
 
 
 def test_empty_text_single_chunk() -> None:

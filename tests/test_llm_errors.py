@@ -237,6 +237,42 @@ async def test_complete_normal_path_unaffected() -> None:
 
 
 @pytest.mark.asyncio
+async def test_empty_completion_logs_diagnostics_without_content() -> None:
+    response = SimpleNamespace(
+        id="resp-123",
+        provider="OpenAI",
+        choices=[
+            SimpleNamespace(
+                finish_reason="length",
+                message=SimpleNamespace(
+                    content=" ",
+                    tool_calls=[SimpleNamespace(id="tool-1")],
+                    model_extra={"reasoning": "private reasoning"},
+                ),
+            )
+        ],
+        usage=SimpleNamespace(
+            prompt_tokens=10,
+            completion_tokens=20,
+            completion_tokens_details=SimpleNamespace(reasoning_tokens=15),
+            cost=0.25,
+        ),
+    )
+    client, _ = _client_with(response)
+    with patch("chat_bot.llm.logger") as log:
+        result = await _complete(client)
+
+    assert result.text == " "
+    assert result.response_id == "resp-123"
+    assert result.provider == "OpenAI"
+    assert result.finish_reason == "length"
+    assert log.warning.call_args.args[0].startswith("empty LLM content:")
+    assert "private reasoning" not in repr(log.warning.call_args)
+    assert "resp-123" in repr(log.warning.call_args)
+    assert "0.25" in repr(log.warning.call_args)
+
+
+@pytest.mark.asyncio
 async def test_context_length_error_still_wins() -> None:
     """PTL-ошибка по-прежнему распознаётся в _call, до проверки тела."""
     from openai import BadRequestError

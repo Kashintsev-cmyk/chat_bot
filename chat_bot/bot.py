@@ -840,6 +840,10 @@ class BotApp:
                     completion.cache_write_tokens,
                     completion.output_tokens,
                 )
+            if not completion.text.strip():
+                _rollback(session, history_before)
+                await message.answer("Модель вернула пустой ответ. Попробуйте ещё раз.")
+                return
             session.add("assistant", completion.text, self.store.max_history)
 
         answer = completion.text or "(пустой ответ)"
@@ -1483,12 +1487,36 @@ async def _send_answer(message: Message, answer: str, footer: str) -> None:
     на plain text через _strip_tags.
     """
     html_text = to_telegram_html(answer) + footer
-    for chunk in split_text(html_text):
+    chunks = split_text(html_text)
+    for index, chunk in enumerate(chunks, 1):
         try:
             await message.answer(chunk, parse_mode="HTML")
-        except TelegramBadRequest:
-            logger.warning("HTML-разметка отклонена Telegram, отправляю текстом")
-            await message.answer(_strip_tags(chunk))
+        except TelegramBadRequest as exc:
+            logger.warning(
+                "Telegram rejected HTML chunk %d/%d (chars=%d): %s; retrying plain text",
+                index,
+                len(chunks),
+                len(chunk),
+                exc,
+            )
+            try:
+                await message.answer(_strip_tags(chunk))
+            except TelegramAPIError:
+                logger.exception(
+                    "Telegram failed to send plain-text chunk %d/%d (chars=%d)",
+                    index,
+                    len(chunks),
+                    len(chunk),
+                )
+                raise
+        except TelegramAPIError:
+            logger.exception(
+                "Telegram failed to send HTML chunk %d/%d (chars=%d)",
+                index,
+                len(chunks),
+                len(chunk),
+            )
+            raise
 
 
 def _strip_tags(text: str) -> str:
