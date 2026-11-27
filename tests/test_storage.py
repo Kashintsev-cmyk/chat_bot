@@ -41,6 +41,16 @@ def test_dump_keeps_settings_and_history() -> None:
     assert [(m.role, m.content) for m in restored.history] == [("user", "привет")]
 
 
+def test_restore_with_zero_limit_keeps_full_history() -> None:
+    history = [Message(role="user", content=f"message-{i}") for i in range(50)]
+
+    restored = restore(_dump(history=history), _settings(), 0)
+
+    assert restored is not None
+    assert len(restored.history) == 50
+    assert restored.history[0].content == "message-0"
+
+
 def test_dump_drops_base64_images() -> None:
     history = [
         Message(role="user", content="что тут?", images=["data:image/png;base64,AAA"])

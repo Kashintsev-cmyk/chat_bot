@@ -49,7 +49,7 @@ capability-реестр — `chat_bot/models.py`).
   (cooldown), чтобы не ломать диалог. Выброшенные сообщения дописываются в
   JSONL-архив `archive/<chat_id>-<session_id>.jsonl` рядом с `SESSION_DB`
   (`chat_bot/history_archive.py`) — сводка теряет детали, архив их сохраняет
-- Жёсткий потолок истории `MAX_HISTORY` сообщений: сверх него старое отбрасывается
+- `MAX_HISTORY` — необязательный жёсткий потолок сообщений (`0` отключает); по умолчанию историю ограничивает компрессия по токеновому бюджету модели
 - Длинные ответы делятся на части по лимиту Telegram (4096 символов)
 - Ограничение доступа по `ALLOWED_USER_IDS`
 
@@ -218,11 +218,11 @@ compression_budget(model) = min(caps.context_budget, tier.threshold - TIER_SAFET
 | `BOT_TOKEN` | токен бота от @BotFather | — (обязательно) |
 | `ROUTERAI_API_KEY` | ключ RouterAI | — (обязательно) |
 | `DEFAULT_MODEL` | модель для новых пользователей | `anthropic/claude-sonnet-5.5` |
-| `SUMMARY_MODEL` | модель для сжатия истории | `anthropic/claude-haiku-5.5` |
+| `SUMMARY_MODEL` | модель для сжатия истории | `openai/gpt-6-luna` |
 | `MAX_TOKENS` | лимит токенов ответа | `4096` |
 | `COMPRESSION_ON` | сжатие истории по умолчанию (`1`/`0`) | `1` |
 | `KEEP_RECENT` | сообщений без сжатия по умолчанию | `6` |
-| `MAX_HISTORY` | жёсткий потолок истории, сообщений | `40` |
+| `MAX_HISTORY` | жёсткий потолок сообщений; `0` отключает лимит | `0` |
 | `SESSION_DB` | путь к SQLite-файлу сессий; пусто = только память (и без архива) | пусто |
 | `ALLOWED_USER_IDS` | id через запятую; пусто = доступ всем | пусто |
 

@@ -25,8 +25,13 @@ from aiogram.types import (
 
 from chat_bot import history_archive, texts
 from chat_bot import keyboards as kb
-from chat_bot.compression import compress, estimate_tokens, summary_model_problem
-from chat_bot.config import Settings
+from chat_bot.compression import (
+    MIN_TOTAL,
+    compress,
+    estimate_tokens,
+    summary_model_problem,
+)
+from chat_bot.config import Settings, web_search_engine_for_model
 from chat_bot.documents import (
     DocumentError,
     document_attachment_error,
@@ -69,6 +74,7 @@ logger = logging.getLogger(__name__)
 _TAG = re.compile(r"<[^>]+>")
 
 TELEGRAM_LIMIT = 4096
+_HISTORY_LIMIT_KEEP_RATIO = 0.75
 ERROR_TEXT = "Не удалось получить ответ от модели. Попробуйте позже."
 DENIED_TEXT = "Доступ закрыт."
 DEFAULT_IMAGE_PROMPT = "Что на этом изображении?"
@@ -451,7 +457,7 @@ class BotApp:
                 return
             s = session.settings
             await message.answer(
-                kb.web_search_text(s, self.settings.web_search_engine),
+                kb.web_search_text(s, web_search_engine_for_model(s.model) or "exa"),
                 reply_markup=kb.web_search_keyboard(s),
                 parse_mode="HTML",
             )
@@ -778,13 +784,6 @@ class BotApp:
     ) -> None:
         async with session.lock:
             s = session.settings
-            session.add(
-                "user",
-                text,
-                self.store.max_history,
-                images=images,
-                file_parts=file_parts,
-            )
             # Ключ sticky-роутинга: держит диалог у одного провайдера,
             # который уже прогрел префиксный кэш нашего промпта.
             chat_id = _chat_id(message)
@@ -792,6 +791,45 @@ class BotApp:
             if chat_id is not None:
                 with contextlib.suppress(Exception):
                     sticky_id = self.store.active_id(chat_id)
+            if s.compression_on:
+                session.compression.tick()
+                history_limit = self.store.max_history
+                compression_due_to_limit = (
+                    history_limit > 0 and len(session.history) + 2 > history_limit
+                )
+                if compression_due_to_limit and len(session.history) >= MIN_TOTAL:
+                    # Сжимаем до вытеснения первых сообщений из истории: иначе
+                    # префикс запроса изменится и автоматический cache_read пропадёт.
+                    keep_recent = max(
+                        1,
+                        min(
+                            history_limit - 4,
+                            max(
+                                s.keep_recent,
+                                int(len(session.history) * _HISTORY_LIMIT_KEEP_RATIO),
+                            ),
+                        ),
+                    )
+                    compressed = await self._maybe_compress(
+                        session,
+                        chat_id,
+                        sticky_id,
+                        force=True,
+                        keep_recent=keep_recent,
+                    )
+                    if not compressed and len(session.history) + 2 > history_limit:
+                        await message.answer(
+                            "Не удалось сжать историю перед достижением лимита. "
+                            "Новое сообщение не отправлено модели; попробуйте позже."
+                        )
+                        return
+            session.add(
+                "user",
+                text,
+                self.store.max_history,
+                images=images,
+                file_parts=file_parts,
+            )
             try:
                 if s.compression_on:
                     await self._maybe_compress(session, chat_id, sticky_id)
@@ -807,7 +845,7 @@ class BotApp:
                     reasoning_effort=s.reasoning_effort,
                     verbosity=s.verbosity,
                     web_search=s.web_search,
-                    web_search_engine=self.settings.web_search_engine,
+                    web_search_engine=web_search_engine_for_model(s.model) or "exa",
                     web_search_max_results=self.settings.web_search_max_results,
                 )
             except asyncio.CancelledError:
@@ -859,8 +897,14 @@ class BotApp:
         await _send_answer(message, answer, footer)
 
     async def _maybe_compress(
-        self, session: Session, chat_id: int | None = None, session_id: str = ""
-    ) -> None:
+        self,
+        session: Session,
+        chat_id: int | None = None,
+        session_id: str = "",
+        *,
+        force: bool = False,
+        keep_recent: int | None = None,
+    ) -> bool:
         """Сжать историю перед запросом, если она стала длинной.
 
         `chat_id`/`session_id` — ключ архива выброшенных сообщений. Без них
@@ -885,30 +929,33 @@ class BotApp:
                 [{"role": m.role, "content": m.content} for m in messages],
             )
 
-        session.compression.tick()
         budget = _compression_budget(session)
+        selected_keep_recent = s.keep_recent if keep_recent is None else keep_recent
         logger.info(
             "_maybe_compress: model=%s, history=%d, compression_on=%s, "
-            "cooldown=%d, budget=%d, keep_recent=%d, last_input=%d, last_est=%d",
+            "cooldown=%d, budget=%d, keep_recent=%d, force=%s, "
+            "last_input=%d, last_est=%d",
             s.model,
             len(session.history),
             s.compression_on,
             session.compression.cooldown,
             budget,
-            s.keep_recent,
+            selected_keep_recent,
+            force,
             session.last_input_tokens,
             session.last_estimate_tokens,
         )
         recent = await compress(
             state=session.compression,
             history=session.history,
-            keep_recent=s.keep_recent,
+            keep_recent=selected_keep_recent,
             summary_model=self.settings.summary_model,
             summarize=summarize,
             budget=budget,
             last_input_tokens=session.last_input_tokens,
             last_estimate_tokens=session.last_estimate_tokens,
             archive=archive,
+            force=force,
         )
         if recent is not None:
             logger.info(
@@ -921,6 +968,8 @@ class BotApp:
             # Следующий триггер посчитает заново от факта нового запроса.
             session.last_input_tokens = 0
             session.last_estimate_tokens = 0
+            return True
+        return False
 
     def _forget_archive(self, chat_id: int, session_id: str) -> None:
         """Удалить архив сессии: сессию удалили, архив к ней больше не нужен."""
@@ -1167,13 +1216,13 @@ class BotApp:
                 )
                 return
             await show(
-                kb.web_search_text(s, self.settings.web_search_engine),
+                kb.web_search_text(s, web_search_engine_for_model(s.model) or "exa"),
                 kb.web_search_keyboard(s),
             )
         elif data == kb.CB_WEB_TOGGLE:
             s.web_search = not s.web_search
             await show(
-                kb.web_search_text(s, self.settings.web_search_engine),
+                kb.web_search_text(s, web_search_engine_for_model(s.model) or "exa"),
                 kb.web_search_keyboard(s),
             )
         elif data == kb.CB_REASON:

@@ -239,6 +239,7 @@ async def compress(
     last_input_tokens: int = 0,
     last_estimate_tokens: int = 0,
     archive: Archiver | None = None,
+    force: bool = False,
 ) -> list[Message] | None:
     """Сжать историю. Возвращает новый список сообщений или None, если не сжато.
 
@@ -252,15 +253,17 @@ async def compress(
 
     `archive` (необязательный) получает выброшенную часть диалога: сжатие
     само её не сохраняет, и без архивара детали исчезают навсегда.
+    `force=True` запускает сжатие независимо от токен-бюджета и cooldown,
+    чтобы не допустить вытеснения начала истории на жёстком лимите сообщений.
     """
-    if state.cooldown > 0:
+    if state.cooldown > 0 and not force:
         logger.info(
             "compress blocked: cooldown=%d (fail_streak=%d)",
             state.cooldown,
             state.fail_streak,
         )
         return None
-    if not should_compress(
+    if not force and not should_compress(
         history,
         keep_recent,
         budget,
@@ -269,7 +272,7 @@ async def compress(
     ):
         return None
     cut = split_point(history, keep_recent)
-    if cut is None:  # defensive: should_compress уже проверил
+    if cut is None:  # недостаточно истории даже для принудительного сжатия
         return None
 
     old = history[:cut]
@@ -306,6 +309,7 @@ async def compress(
 
         state.summary = summary.strip() or previous
         state.fail_streak = 0
+        state.cooldown = 0
         state.last_error = ""
         state.stats.append(f"сжато {len(history)}→{len(recent) + 1}")
         # Калиброванный размер после сжатия: сводка + оставшиеся сообщения.

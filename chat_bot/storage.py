@@ -266,7 +266,7 @@ def restore(
 
     raw_history = payload.get("history")
     history = _restore_history(raw_history) if isinstance(raw_history, list) else []
-    if len(history) > max_history:
+    if max_history > 0 and len(history) > max_history:
         history = history[-max_history:]
 
     summary = payload.get("summary")

@@ -65,8 +65,8 @@ def _settings() -> Settings:
     )
 
 
-def _app(llm: RecordingLLM) -> tuple[BotApp, SessionStore]:
-    store = SessionStore(defaults=UserSettings(model=MODEL), max_history=100)
+def _app(llm: RecordingLLM, *, max_history: int = 100) -> tuple[BotApp, SessionStore]:
+    store = SessionStore(defaults=UserSettings(model=MODEL), max_history=max_history)
     return BotApp(_settings(), store, llm), store  # type: ignore[arg-type]
 
 
@@ -156,6 +156,80 @@ async def test_verbosity_survives_model_switch() -> None:
 
     assert llm.calls[0]["model"] == "openai/gpt-6.1-sol"
     assert llm.calls[0]["verbosity"] == "high"
+
+
+@pytest.mark.asyncio
+async def test_chat_keeps_history_if_forced_compression_fails(monkeypatch) -> None:
+    async def fail_compression(*args: Any, **kwargs: Any) -> None:
+        return None
+
+    monkeypatch.setattr("chat_bot.bot.compress", fail_compression)
+    llm = RecordingLLM()
+    app, store = _app(llm, max_history=10)
+    session = store.get(UID)
+    for index in range(5):
+        session.add("user", f"вопрос {index}", store.max_history)
+        session.add("assistant", f"ответ {index}", store.max_history)
+    history_before = list(session.history)
+    message = FakeMessage()
+
+    await app._chat(message, session, "новый вопрос")  # type: ignore[arg-type]
+
+    assert session.history == history_before
+    assert not llm.calls
+    assert any("не удалось сжать историю" in text.lower() for text in message.answers)
+
+
+@pytest.mark.asyncio
+async def test_unlimited_history_does_not_force_compression_or_trim() -> None:
+    llm = RecordingLLM()
+    app, store = _app(llm, max_history=0)
+    session = store.get(UID)
+    for index in range(8):
+        session.add("user", f"вопрос {index}", store.max_history)
+        session.add("assistant", f"ответ {index}", store.max_history)
+
+    await app._chat(FakeMessage(), session, "новый вопрос")  # type: ignore[arg-type]
+
+    assert len(llm.calls) == 1
+    assert not session.compression.summary
+    assert len(session.history) == 18
+    assert session.history[0].content == "вопрос 0"
+
+
+@pytest.mark.asyncio
+async def test_chat_does_not_force_compress_before_positive_history_limit() -> None:
+    llm = RecordingLLM()
+    app, store = _app(llm, max_history=20)
+    session = store.get(UID)
+    for index in range(9):
+        session.add("user", f"вопрос {index}", store.max_history)
+        session.add("assistant", f"ответ {index}", store.max_history)
+
+    await app._chat(FakeMessage(), session, "новый вопрос")  # type: ignore[arg-type]
+
+    assert len(llm.calls) == 1
+    assert not session.compression.summary
+    assert len(session.history) == store.max_history
+
+
+@pytest.mark.asyncio
+async def test_chat_compresses_before_history_limit_trims_prefix() -> None:
+    llm = RecordingLLM()
+    app, store = _app(llm, max_history=10)
+    session = store.get(UID)
+    for index in range(5):
+        session.add("user", f"вопрос {index}", store.max_history)
+        session.add("assistant", f"ответ {index}", store.max_history)
+
+    await app._chat(FakeMessage(), session, "новый вопрос")  # type: ignore[arg-type]
+
+    assert len(llm.calls) == 2  # суммаризация перед обычным запросом
+    assert session.compression.summary == "ok"
+    assert len(session.history) <= store.max_history
+    assert "вопрос 0" not in [item.content for item in session.history]
+    assert "вопрос 2" in [item.content for item in session.history]
+    assert "Сводка диалога:" in llm.calls[1]["messages"][0]["content"]
 
 
 def test_export_document_has_utf8_bom_and_readable_russian() -> None:

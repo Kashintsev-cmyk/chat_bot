@@ -112,10 +112,10 @@ class Session:
 
 
 def trim(history: list[Message], max_history: int) -> list[Message]:
-    """Оставить последние max_history сообщений (жёсткий потолок)."""
-    if max_history < 1:
-        raise ValueError("max_history должен быть >= 1")
-    if len(history) <= max_history:
+    """Оставить последние max_history сообщений; 0 означает без лимита."""
+    if max_history < 0:
+        raise ValueError("max_history должен быть >= 0")
+    if max_history == 0 or len(history) <= max_history:
         return history
     return history[-max_history:]
 

@@ -4,7 +4,12 @@ from __future__ import annotations
 
 import pytest
 
-from chat_bot.config import DEFAULT_BASE_URL, DEFAULT_MODEL, Settings
+from chat_bot.config import (
+    DEFAULT_BASE_URL,
+    DEFAULT_MODEL,
+    Settings,
+    web_search_engine_for_model,
+)
 
 BASE_ENV = {"BOT_TOKEN": "123:abc", "ROUTERAI_API_KEY": "key"}
 
@@ -15,6 +20,8 @@ def test_defaults() -> None:
     assert settings.routerai_api_key == "key"
     assert settings.routerai_base_url == DEFAULT_BASE_URL
     assert settings.default_model == DEFAULT_MODEL
+    assert settings.summary_model == "openai/gpt-6-luna"
+    assert settings.max_history == 0
     assert settings.allowed_user_ids == frozenset()
 
 
@@ -55,8 +62,13 @@ def test_allowed_user_ids_invalid() -> None:
         Settings.from_env(env)
 
 
-def test_max_history_must_be_positive() -> None:
-    env = {**BASE_ENV, "MAX_HISTORY": "0"}
+def test_max_history_zero_disables_message_limit() -> None:
+    settings = Settings.from_env({**BASE_ENV, "MAX_HISTORY": "0"})
+    assert settings.max_history == 0
+
+
+def test_max_history_must_not_be_negative() -> None:
+    env = {**BASE_ENV, "MAX_HISTORY": "-1"}
     with pytest.raises(ValueError, match="MAX_HISTORY"):
         Settings.from_env(env)
 
@@ -112,3 +124,22 @@ def test_models_cache_ttl_must_be_positive() -> None:
         Settings.from_env({**BASE_ENV, "MODELS_CACHE_TTL": "0"})
     with pytest.raises(ValueError, match="MODELS_CACHE_TTL"):
         Settings.from_env({**BASE_ENV, "MODELS_CACHE_TTL": "24h"})
+
+
+def test_web_search_engine_defaults_follow_model_family() -> None:
+    expected = {
+        "deepseek/deepseek-v4.1-flash-1017": None,
+        "anthropic/claude-haiku-5.5": "exa",
+        "openai/gpt-6-luna": "native",
+        "deepseek/deepseek-v4-pro-0813": None,
+        "openai/gpt-6.1-terra": "native",
+        "anthropic/claude-sonnet-5.5": "exa",
+        "openai/gpt-6.1-sol": "native",
+        "anthropic/claude-opus-5.5": "exa",
+    }
+    for model_id, engine in expected.items():
+        assert web_search_engine_for_model(model_id) == engine
+
+
+def test_web_search_engine_unknown_model_returns_none() -> None:
+    assert web_search_engine_for_model("unknown/model") is None

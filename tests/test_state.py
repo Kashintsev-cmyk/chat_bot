@@ -34,9 +34,14 @@ def test_trim_noop_when_short() -> None:
     assert trim(history, 5) is history
 
 
-def test_trim_rejects_zero() -> None:
+def test_trim_zero_keeps_all_messages() -> None:
+    history = _msgs(5)
+    assert trim(history, 0) is history
+
+
+def test_trim_rejects_negative_limit() -> None:
     try:
-        trim(_msgs(1), 0)
+        trim(_msgs(1), -1)
     except ValueError:
         return
     raise AssertionError("ожидалась ValueError")

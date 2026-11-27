@@ -417,6 +417,32 @@ async def test_compress_not_triggered_does_not_archive() -> None:
     assert calls == []
 
 
+async def test_force_compression_bypasses_budget_and_cooldown() -> None:
+    state = CompressionState(cooldown=5, fail_streak=1)
+    calls = 0
+
+    async def fake(model: str, msgs: list[dict[str, str]], mt: int) -> str:
+        nonlocal calls
+        calls += 1
+        return "сводка"
+
+    result = await compress(
+        state,
+        _dialog(10),
+        keep_recent=4,
+        summary_model="m",
+        summarize=fake,
+        budget=1_000_000,
+        force=True,
+    )
+
+    assert result is not None
+    assert len(result) == 4
+    assert calls == 1
+    assert state.summary == "сводка"
+    assert state.cooldown == 0
+
+
 # ---------- P2b: пригодность суммаризатора ----------
 
 
