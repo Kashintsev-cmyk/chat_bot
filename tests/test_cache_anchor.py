@@ -51,7 +51,7 @@ def _client_with(response: Any) -> tuple[LLMClient, _FakeCreate]:
 
 # ---------- apply_cache_anchor: чистая функция ----------
 
-MARKER = {"type": "ephemeral"}
+MARKER = {"type": "ephemeral", "ttl": "1h"}
 
 
 def test_anchor_string_content_becomes_block_with_marker() -> None:

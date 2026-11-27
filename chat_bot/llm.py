@@ -37,7 +37,8 @@ _CONTEXT_LENGTH_MARKERS = (
 
 # Точка префиксного кэша Anthropic. Порт _apply_cache_anchor из
 # agent-coder/agent_coder/llm/client.py.
-_CACHE_MARKER = {"type": "ephemeral"}
+# RouterAI exposes a separate 1h cache-write price for Claude.
+_CACHE_MARKER = {"type": "ephemeral", "ttl": "1h"}
 
 
 def apply_cache_anchor(
