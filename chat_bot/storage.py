@@ -69,6 +69,10 @@ def dump_chat(chat: ChatSessions) -> str:
                         item.session.compression,
                         item.session.last_input_tokens,
                         item.session.last_estimate_tokens,
+                        item.session.total_input_tokens,
+                        item.session.total_output_tokens,
+                        item.session.total_cache_read_tokens,
+                        item.session.total_cost_rub,
                     )
                 ),
             }
@@ -111,6 +115,10 @@ def restore_chat(
         item.session.compression.summary = restored.summary
         item.session.last_input_tokens = restored.last_input_tokens
         item.session.last_estimate_tokens = restored.last_estimate_tokens
+        item.session.total_input_tokens = restored.total_input_tokens
+        item.session.total_output_tokens = restored.total_output_tokens
+        item.session.total_cache_read_tokens = restored.total_cache_read_tokens
+        item.session.total_cost_rub = restored.total_cost_rub
         return ChatSessions([item], item.id)
 
     if payload.get("v") != CHAT_SCHEMA_VERSION or not isinstance(
@@ -130,6 +138,10 @@ def restore_chat(
         session.compression.summary = restored.summary
         session.last_input_tokens = restored.last_input_tokens
         session.last_estimate_tokens = restored.last_estimate_tokens
+        session.total_input_tokens = restored.total_input_tokens
+        session.total_output_tokens = restored.total_output_tokens
+        session.total_cache_read_tokens = restored.total_cache_read_tokens
+        session.total_cost_rub = restored.total_cost_rub
         session_id = entry.get("id")
         name = entry.get("name")
         items.append(
@@ -161,6 +173,10 @@ class RestoredSession:
     # на эвристику len/3 и недооценивает контекст в 2-3 раза (см. compression).
     last_input_tokens: int = 0
     last_estimate_tokens: int = 0
+    total_input_tokens: int = 0
+    total_output_tokens: int = 0
+    total_cache_read_tokens: int = 0
+    total_cost_rub: float = 0.0
 
 
 def dump(
@@ -169,6 +185,10 @@ def dump(
     compression: CompressionState,
     last_input_tokens: int = 0,
     last_estimate_tokens: int = 0,
+    total_input_tokens: int = 0,
+    total_output_tokens: int = 0,
+    total_cache_read_tokens: int = 0,
+    total_cost_rub: float = 0.0,
 ) -> str:
     """Сериализовать сессию в JSON. Картинки отбрасываются — см. docstring модуля."""
     payload: dict[str, Any] = {
@@ -189,6 +209,10 @@ def dump(
         # не пересчитывался от чистой эвристики (как в agent-coder).
         "last_input_tokens": last_input_tokens,
         "last_estimate_tokens": last_estimate_tokens,
+        "total_input_tokens": total_input_tokens,
+        "total_output_tokens": total_output_tokens,
+        "total_cache_read_tokens": total_cache_read_tokens,
+        "total_cost_rub": total_cost_rub,
         "history": [
             {"role": m.role, "content": m.content}
             for m in history
@@ -278,7 +302,19 @@ def restore(
         summary=summary if isinstance(summary, str) else "",
         last_input_tokens=_non_negative_int(last_input),
         last_estimate_tokens=_non_negative_int(last_estimate),
+        total_input_tokens=_non_negative_int(payload.get("total_input_tokens")),
+        total_output_tokens=_non_negative_int(payload.get("total_output_tokens")),
+        total_cache_read_tokens=_non_negative_int(
+            payload.get("total_cache_read_tokens")
+        ),
+        total_cost_rub=_non_negative_float(payload.get("total_cost_rub")),
     )
+
+
+def _non_negative_float(value: Any) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return 0.0
+    return max(0.0, float(value))
 
 
 def _non_negative_int(value: Any) -> int:

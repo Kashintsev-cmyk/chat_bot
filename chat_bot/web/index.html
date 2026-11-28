@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#10131a">
+  <title>Чат без забот</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <main class="app">
+    <header class="topbar">
+      <a class="brand" href="/">
+        <span class="brand-mark">✦</span><span>Чат без забот</span>
+      </a>
+      <button id="logout" class="quiet-button hidden" type="button">Выйти</button>
+    </header>
+
+    <section id="login-view" class="login-view hidden">
+      <div class="welcome-mark">✦</div>
+      <h1>Ваш AI-чат<br>без лишних забот</h1>
+      <p>Войдите через Telegram, чтобы продолжить диалог.</p>
+      <div id="telegram-login"></div>
+      <div id="login-error" class="error hidden"></div>
+      <small>Доступ только для приглашённых пользователей.</small>
+    </section>
+
+    <section id="chat-view" class="chat-view hidden">
+      <div class="workspace">
+        <aside id="sessions-sidebar" class="sessions-sidebar">
+          <div class="sidebar-heading">
+            <h2>Сессии</h2>
+            <div class="session-actions">
+              <button id="new-session" class="quiet-button" type="button">+ Новая</button>
+              <button id="rename-session" class="quiet-button" type="button">Переименовать</button>
+            </div>
+          </div>
+          <select id="session-select" size="12" aria-label="Выбрать сессию"></select>
+          <button id="export-session" class="quiet-button export-button" type="button">
+            Скачать Markdown
+          </button>
+        </aside>
+
+        <section class="conversation">
+          <div class="chat-heading">
+            <button id="sessions-toggle" class="quiet-button mobile-only"
+              type="button" aria-label="Показать сессии">☰</button>
+            <div class="conversation-title">
+              <div class="eyebrow">ВАША СЕССИЯ</div>
+              <h1 id="session-name">Основная</h1>
+            </div>
+            <span id="model-name" class="model-badge"></span>
+          </div>
+          <div id="summary" class="summary hidden"></div>
+          <div id="messages" class="messages" aria-live="polite"></div>
+          <div id="status" class="status" aria-live="polite"></div>
+          <form id="chat-form" class="composer">
+            <input id="file-input" type="file" hidden multiple
+              accept="image/png,image/jpeg,image/webp,image/gif,.pdf,.txt,.md,.markdown">
+            <button id="attach-button" class="attach-button" type="button"
+              aria-label="Прикрепить файл">＋</button>
+            <textarea id="message-input" rows="1" maxlength="20000"
+              placeholder="Напишите сообщение…" aria-label="Ваше сообщение"></textarea>
+            <button id="send-button" class="send-button" type="submit"
+              aria-label="Отправить">↑</button>
+          </form>
+          <div id="selected-file" class="selected-file hidden"></div>
+          <div class="composer-note">Enter — отправить · Shift+Enter — новая строка</div>
+        </section>
+
+        <aside class="info-sidebar">
+          <section class="info-card">
+            <div class="eyebrow">МОДЕЛЬ</div>
+            <select id="model-select" aria-label="Выбрать модель"></select>
+          </section>
+          <section class="info-card">
+            <div class="eyebrow">БАЛАНС ROUTERAI</div>
+            <div id="routerai-balance" class="balance-value">—</div>
+          </section>
+          <section class="info-card">
+            <div class="eyebrow">СТАТИСТИКА СЕССИИ</div>
+            <div class="stat-row"><span>Входные токены</span><b id="input-tokens">0</b></div>
+            <div class="stat-row"><span>Из кэша</span><b id="cached-tokens">0</b></div>
+            <div class="stat-row"><span>Выходные токены</span><b id="output-tokens">0</b></div>
+            <div class="stat-row"><span>Стоимость</span><b id="session-cost">0 ₽</b></div>
+          </section>
+        </aside>
+      </div>
+    </section>
+  </main>
+  <script src="/app.js" defer></script>
+</body>
+</html>

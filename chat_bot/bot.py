@@ -12,6 +12,7 @@ from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+import uvicorn
 from aiogram import Bot, Dispatcher, F, Router
 from aiogram.exceptions import TelegramAPIError, TelegramBadRequest
 from aiogram.filters import Command, CommandStart
@@ -54,6 +55,7 @@ from chat_bot.llm_retry import complete_with_ptl_retry
 from chat_bot.messages import Message as ChatMessage
 from chat_bot.models import MODEL_IDS, TIER_TITLES, TIERS, get_model
 from chat_bot.pricing import compression_budget, estimate_cost
+from chat_bot.routerai_usage import fetch_generation
 from chat_bot.settings import (
     KEEP_RECENT_CHOICES,
     MAX_TOKENS_CHOICES,
@@ -68,6 +70,7 @@ from chat_bot.state import (
     clean_session_name,
 )
 from chat_bot.storage import SessionStorage
+from chat_bot.web_api import create_web_app
 
 logger = logging.getLogger(__name__)
 
@@ -781,7 +784,8 @@ class BotApp:
         images: list[str] | None = None,
         history_before: int | None = None,
         file_parts: list[dict[str, object]] | None = None,
-    ) -> None:
+        return_completion: bool = False,
+    ) -> Completion | None:
         async with session.lock:
             s = session.settings
             # Ключ sticky-роутинга: держит диалог у одного провайдера,
@@ -822,7 +826,7 @@ class BotApp:
                             "Не удалось сжать историю перед достижением лимита. "
                             "Новое сообщение не отправлено модели; попробуйте позже."
                         )
-                        return
+                        return None
             session.add(
                 "user",
                 text,
@@ -854,13 +858,13 @@ class BotApp:
                 logger.exception("PTL exhausted (model=%s)", s.model)
                 _rollback(session, history_before)
                 await message.answer(ERROR_TEXT)
-                return
+                return None
             except Exception:
                 logger.exception("LLM request failed (model=%s)", s.model)
                 # Не оставляем в истории вопрос без ответа.
                 _rollback(session, history_before)
                 await message.answer(ERROR_TEXT)
-                return
+                return None
             # Факт usage провайдера — база для триггера компрессии.
             # Эвристика estimate_tokens недооценивает в 2-3 раза, поэтому
             # сжимать по ней — ждать сжатия при реальных 150K+ токенах.
@@ -881,8 +885,44 @@ class BotApp:
             if not completion.text.strip():
                 _rollback(session, history_before)
                 await message.answer("Модель вернула пустой ответ. Попробуйте ещё раз.")
-                return
+                return None
+
+            generation = None
+            if completion.response_id:
+                try:
+                    generation = await asyncio.to_thread(
+                        fetch_generation,
+                        self.settings.routerai_base_url,
+                        self.settings.routerai_api_key,
+                        completion.response_id,
+                    )
+                    if generation.session_id != sticky_id:
+                        logger.warning(
+                            "RouterAI generation session mismatch; exact usage ignored"
+                        )
+                        generation = None
+                except Exception as exc:
+                    logger.warning(
+                        "RouterAI generation lookup failed: %s",
+                        type(exc).__name__,
+                    )
+
+            if generation is not None:
+                session.total_input_tokens += generation.input_tokens
+                session.total_output_tokens += generation.output_tokens
+                session.total_cache_read_tokens += generation.cached_input_tokens
+                session.total_cost_rub += generation.cost
+            else:
+                session.total_input_tokens += completion.input_tokens
+                session.total_output_tokens += completion.output_tokens
+                session.total_cache_read_tokens += completion.cache_read_tokens
+                cost = _completion_cost_rub(s.model, completion)
+                if cost is not None:
+                    session.total_cost_rub += cost
+
             session.add("assistant", completion.text, self.store.max_history)
+            if chat_id is not None:
+                await self.store.save(chat_id, session)
 
         answer = completion.text or "(пустой ответ)"
         reasoning = _reasoning_block(completion.reasoning) if s.show_reasoning else ""
@@ -891,10 +931,10 @@ class BotApp:
             + _cost_footer(s.model, completion)
             + _sources_footer(completion.sources)
         )
-        chat_id = _chat_id(message)
-        if chat_id is not None:
-            await self.store.save(chat_id, session)
+        if return_completion:
+            return completion
         await _send_answer(message, answer, footer)
+        return completion
 
     async def _maybe_compress(
         self,
@@ -1445,6 +1485,19 @@ def _compression_budget(session: Session) -> int:
     return compression_budget(session.settings.model)
 
 
+def _completion_cost_rub(model: str, completion: Completion) -> float | None:
+    """Фактическая цена RouterAI или та же оценка, что используется в Telegram."""
+    if completion.cost is not None:
+        return completion.cost
+    return estimate_cost(
+        model,
+        completion.input_tokens,
+        completion.output_tokens,
+        cache_read_tokens=completion.cache_read_tokens,
+        provider=completion.provider,
+    )
+
+
 def _cost_footer(model: str, completion: Completion) -> str:
     """Строка со стоимостью под ответом — blockquote, как render_usage в agent-coder.
 
@@ -1452,15 +1505,7 @@ def _cost_footer(model: str, completion: Completion) -> str:
     Пусто, если стоимость неизвестна (ни completion.cost, ни estimate_cost).
     cache — прочитано из префиксного кэша, write — записано в него (прогрев).
     """
-    cost = completion.cost
-    if cost is None:
-        cost = estimate_cost(
-            model,
-            completion.input_tokens,
-            completion.output_tokens,
-            cache_read_tokens=completion.cache_read_tokens,
-            provider=completion.provider,
-        )
+    cost = _completion_cost_rub(model, completion)
     if cost is None:
         return ""
     parts = [f"in {completion.input_tokens}", f"out {completion.output_tokens}"]
@@ -1647,6 +1692,22 @@ async def run_bot(settings: Settings) -> None:
     app = BotApp(settings, store, llm)
     dp = Dispatcher()
     dp.include_router(app.build_router())
+    web_server: uvicorn.Server | None = None
+    web_task: asyncio.Task[None] | None = None
+    if settings.web_enabled:
+        web_config = uvicorn.Config(
+            create_web_app(settings, app),
+            host="127.0.0.1",
+            port=8765,
+            log_level="warning",
+            access_log=False,
+            proxy_headers=False,
+        )
+        web_server = uvicorn.Server(web_config)
+        web_task = asyncio.create_task(web_server.serve(), name="chat-web-api")
+        logger.info("web API слушает 127.0.0.1:8765")
+    else:
+        logger.warning("web API выключен: проверьте WEB_* и ALLOWED_USER_IDS")
     asyncio.create_task(
         _catalog_refresh_loop(
             settings.routerai_base_url,
@@ -1676,5 +1737,11 @@ async def run_bot(settings: Settings) -> None:
         await _sync_bot_description(bot)
         await dp.start_polling(bot)
     finally:
-        await llm.close()
-        await bot.session.close()
+        if web_server is not None:
+            web_server.should_exit = True
+        try:
+            if web_task is not None:
+                await web_task
+        finally:
+            await llm.close()
+            await bot.session.close()

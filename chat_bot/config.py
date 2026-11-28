@@ -86,6 +86,15 @@ class Settings:
     session_db: str = ""
     # Пустой набор = доступ открыт всем пользователям.
     allowed_user_ids: frozenset[int] = field(default_factory=frozenset)
+    web_bot_username: str = ""
+    web_session_secret: str = ""
+
+    @property
+    def web_enabled(self) -> bool:
+        """Веб-вход доступен только при настроенном боте и allowlist."""
+        return bool(
+            self.web_bot_username and self.web_session_secret and self.allowed_user_ids
+        )
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> Settings:
@@ -137,4 +146,6 @@ class Settings:
             max_history=max_history,
             session_db=source.get("SESSION_DB", "").strip(),
             allowed_user_ids=_parse_user_ids(source.get("ALLOWED_USER_IDS", "")),
+            web_bot_username=source.get("WEB_BOT_USERNAME", "").strip().lstrip("@"),
+            web_session_secret=source.get("WEB_SESSION_SECRET", "").strip(),
         )

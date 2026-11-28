@@ -143,3 +143,31 @@ def test_web_search_engine_defaults_follow_model_family() -> None:
 
 def test_web_search_engine_unknown_model_returns_none() -> None:
     assert web_search_engine_for_model("unknown/model") is None
+
+
+def test_web_access_requires_username_secret_and_allowlist() -> None:
+    settings = Settings.from_env(
+        {
+            **BASE_ENV,
+            "WEB_BOT_USERNAME": "@thisis_chat_bot",
+            "WEB_SESSION_SECRET": "test-secret",
+            "ALLOWED_USER_IDS": "101,202",
+        }
+    )
+
+    assert settings.web_bot_username == "thisis_chat_bot"
+    assert settings.web_session_secret == "test-secret"
+    assert settings.web_enabled is True
+
+
+def test_web_access_is_disabled_without_allowlist() -> None:
+    settings = Settings.from_env(
+        {
+            **BASE_ENV,
+            "WEB_BOT_USERNAME": "thisis_chat_bot",
+            "WEB_SESSION_SECRET": "test-secret",
+            "ALLOWED_USER_IDS": "",
+        }
+    )
+
+    assert settings.web_enabled is False

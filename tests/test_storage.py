@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 
 import pytest
@@ -430,3 +431,56 @@ async def test_forget_clears_history_but_keeps_settings(tmp_path: Path) -> None:
     restored = await fresh.ensure_loaded(1)
     assert restored.history == []
     assert restored.settings.system == "оставить"
+
+
+@pytest.mark.asyncio
+async def test_concurrent_ensure_loaded_reads_storage_once(tmp_path: Path) -> None:
+    storage = SessionStorage(tmp_path / "sessions.db")
+    await storage.save(123, _dump(history=[Message(role="user", content="сохранено")]))
+
+    original_load = storage.load
+    load_calls = 0
+
+    async def delayed_load(chat_id: int) -> str | None:
+        nonlocal load_calls
+        load_calls += 1
+        await asyncio.sleep(0.02)
+        return await original_load(chat_id)
+
+    storage.load = delayed_load  # type: ignore[method-assign]
+    store = SessionStore(_settings(), max_history=40, storage=storage)
+
+    first, second = await asyncio.gather(
+        store.ensure_loaded(123),
+        store.ensure_loaded(123),
+    )
+
+    assert load_calls == 1
+    assert first is second
+    assert [message.content for message in first.history] == ["сохранено"]
+
+
+@pytest.mark.asyncio
+async def test_session_usage_totals_survive_restart(tmp_path: Path) -> None:
+    path = tmp_path / "sessions.db"
+    store = SessionStore(
+        _settings(),
+        max_history=40,
+        storage=SessionStorage(path),
+    )
+    session = await store.ensure_loaded(456)
+    session.total_input_tokens = 1234
+    session.total_output_tokens = 567
+    session.total_cost_rub = 0.42
+    await store.save(456, session)
+
+    fresh = SessionStore(
+        _settings(),
+        max_history=40,
+        storage=SessionStorage(path),
+    )
+    restored = await fresh.ensure_loaded(456)
+
+    assert restored.total_input_tokens == 1234
+    assert restored.total_output_tokens == 567
+    assert restored.total_cost_rub == pytest.approx(0.42)

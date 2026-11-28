@@ -1,0 +1,548 @@
+"""Авторизация и чат API для адаптивного веб-клиента."""
+
+from __future__ import annotations
+
+import asyncio
+import hmac
+import json
+import secrets
+import time
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import TYPE_CHECKING, Annotated, Any
+from urllib.parse import quote
+from urllib.request import Request as URLRequest
+from urllib.request import urlopen
+
+from fastapi import (
+    FastAPI,
+    File,
+    Form,
+    HTTPException,
+    Request,
+    Response,
+    UploadFile,
+)
+from fastapi.responses import FileResponse
+from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
+from pydantic import BaseModel, Field
+
+from chat_bot.documents import (
+    DocumentError,
+    format_text_document,
+    pdf_file_part,
+    prepare_document,
+)
+from chat_bot.export import render_session_markdown, session_filename
+from chat_bot.images import MAX_IMAGE_BYTES, sniff_mime, to_data_url
+from chat_bot.models import get_model
+from chat_bot.web_auth import verify_telegram_login
+
+if TYPE_CHECKING:
+    from chat_bot.bot import BotApp
+    from chat_bot.config import Settings
+
+SESSION_COOKIE = "chat_web_session"
+CSRF_COOKIE = "chat_web_csrf"
+SESSION_MAX_AGE = 7 * 24 * 60 * 60
+EXPECTED_ORIGIN = "https://chat.free-example.online"
+
+
+class TelegramLogin(BaseModel):
+    data: dict[str, Any]
+
+
+class ChatRequest(BaseModel):
+    message: str = Field(min_length=1, max_length=20_000)
+
+
+class SessionCreateRequest(BaseModel):
+    name: str | None = Field(default=None, max_length=40)
+
+
+class SessionSelectRequest(BaseModel):
+    session_id: str = Field(min_length=1, max_length=32)
+
+
+class SessionRenameRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=40)
+
+
+class ModelSelectRequest(BaseModel):
+    model_id: str = Field(min_length=1, max_length=100)
+
+
+class _WebUser:
+    def __init__(self, user_id: int) -> None:
+        self.id = user_id
+
+
+class _WebChat:
+    def __init__(self, chat_id: int) -> None:
+        self.id = chat_id
+
+
+class _WebMessage:
+    """Минимальный адаптер для общей логики BotApp._chat."""
+
+    def __init__(self, user_id: int) -> None:
+        self.from_user = _WebUser(user_id)
+        self.chat = _WebChat(user_id)
+        self.answers: list[str] = []
+
+    async def answer(self, text: str, **kwargs: Any) -> _WebMessage:
+        self.answers.append(text)
+        return self
+
+
+def create_web_app(settings: Settings, bot_app: BotApp) -> FastAPI:
+    if not settings.web_enabled:
+        raise ValueError("Веб-доступ требует username, секрет и allowlist")
+
+    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    web_dir = Path(__file__).with_name("web")
+
+    @app.get("/", include_in_schema=False)
+    async def index() -> FileResponse:
+        return FileResponse(web_dir / "index.html")
+
+    @app.get("/style.css", include_in_schema=False)
+    async def stylesheet() -> FileResponse:
+        return FileResponse(web_dir / "style.css", media_type="text/css")
+
+    @app.get("/app.js", include_in_schema=False)
+    async def javascript() -> FileResponse:
+        return FileResponse(
+            web_dir / "app.js",
+            media_type="application/javascript",
+        )
+
+    serializer = URLSafeTimedSerializer(
+        settings.web_session_secret,
+        salt="chat-bot-web-session-v1",
+    )
+
+    def check_origin(request: Request) -> None:
+        if request.headers.get("origin") != EXPECTED_ORIGIN:
+            raise HTTPException(status_code=403, detail="Недопустимый источник запроса")
+
+    def authenticated_user(request: Request) -> int:
+        token = request.cookies.get(SESSION_COOKIE)
+        if not token:
+            raise HTTPException(status_code=401, detail="Требуется вход через Telegram")
+        try:
+            payload = serializer.loads(token, max_age=SESSION_MAX_AGE)
+        except (BadSignature, SignatureExpired):
+            raise HTTPException(status_code=401, detail="Сессия истекла") from None
+
+        user_id = payload.get("uid") if isinstance(payload, dict) else None
+        if (
+            not isinstance(user_id, int)
+            or isinstance(user_id, bool)
+            or user_id not in settings.allowed_user_ids
+        ):
+            raise HTTPException(status_code=403, detail="Доступ закрыт")
+        return user_id
+
+    def check_csrf(request: Request) -> None:
+        cookie_token = request.cookies.get(CSRF_COOKIE, "")
+        header_token = request.headers.get("x-csrf-token", "")
+        if (
+            not cookie_token
+            or not header_token
+            or not hmac.compare_digest(cookie_token, header_token)
+        ):
+            raise HTTPException(status_code=403, detail="Проверка CSRF не пройдена")
+
+    balance_cache: dict[str, float] = {"value": 0.0, "expires": 0.0}
+
+    def fetch_balance() -> float:
+        request = URLRequest(
+            "https://routerai.ru/api/v1/credits",
+            headers={
+                "Authorization": f"Bearer {settings.routerai_api_key}",
+                "Accept": "application/json",
+            },
+        )
+        with urlopen(request, timeout=10) as response:
+            payload = json.load(response)
+        value = payload.get("data", {}).get("credits")
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ValueError("RouterAI returned an invalid balance")
+        return float(value)
+
+    @app.get("/api/balance")
+    async def balance(request: Request) -> dict[str, float]:
+        authenticated_user(request)
+        now = time.monotonic()
+        if now >= balance_cache["expires"]:
+            try:
+                value = await asyncio.to_thread(fetch_balance)
+            except Exception:
+                raise HTTPException(
+                    status_code=502,
+                    detail="Не удалось получить баланс RouterAI",
+                ) from None
+            balance_cache["value"] = value
+            balance_cache["expires"] = time.monotonic() + 60
+        return {"credits": balance_cache["value"]}
+
+    @app.get("/api/models")
+    async def list_models(request: Request) -> dict[str, Any]:
+        authenticated_user(request)
+        from chat_bot.models import MODEL_IDS
+
+        models = []
+        for model_id in MODEL_IDS:
+            model = get_model(model_id)
+            if model is not None:
+                models.append(
+                    {
+                        "id": model.id,
+                        "title": model.title,
+                        "tier": model.tier,
+                        "vision": model.capabilities.vision,
+                    }
+                )
+        return {"models": models}
+
+    @app.post("/api/model")
+    async def select_model(
+        payload: ModelSelectRequest, request: Request
+    ) -> dict[str, str]:
+        user_id = authenticated_user(request)
+        check_origin(request)
+        check_csrf(request)
+        model = get_model(payload.model_id)
+        if model is None:
+            raise HTTPException(status_code=422, detail="Неизвестная модель")
+        await bot_app.store.ensure_loaded(user_id)
+        session = bot_app.store.get(user_id)
+        async with session.lock:
+            session.settings.model = model.id
+            session.settings.clamp_to_model(model)
+            await bot_app.store.save(user_id, session)
+        return {"id": model.id, "title": model.title}
+
+    @app.get("/api/config")
+    async def public_config() -> dict[str, str]:
+        return {"bot_username": settings.web_bot_username}
+
+    @app.get("/api/history")
+    async def history(request: Request) -> dict[str, Any]:
+        user_id = authenticated_user(request)
+        session = await bot_app.store.ensure_loaded(user_id)
+        async with session.lock:
+            return {
+                "session_name": bot_app.store.active_name(user_id),
+                "model": session.settings.model,
+                "summary": session.compression.summary,
+                "total_input_tokens": session.total_input_tokens,
+                "total_output_tokens": session.total_output_tokens,
+                "total_cache_read_tokens": session.total_cache_read_tokens,
+                "total_cost_rub": session.total_cost_rub,
+                "messages": [
+                    {"role": message.role, "content": message.content}
+                    for message in session.history
+                ],
+            }
+
+    @app.get("/api/sessions")
+    async def list_sessions(request: Request) -> dict[str, Any]:
+        user_id = authenticated_user(request)
+        await bot_app.store.ensure_loaded(user_id)
+        active_id = bot_app.store.active_id(user_id)
+        return {
+            "active_id": active_id,
+            "sessions": [
+                {
+                    "id": item.id,
+                    "name": item.name,
+                    "active": item.id == active_id,
+                    "message_count": len(item.session.history),
+                    "model": item.session.settings.model,
+                }
+                for item in bot_app.store.list_sessions(user_id)
+            ],
+        }
+
+    @app.post("/api/sessions")
+    async def create_session(
+        payload: SessionCreateRequest, request: Request
+    ) -> dict[str, str]:
+        user_id = authenticated_user(request)
+        check_origin(request)
+        check_csrf(request)
+        await bot_app.store.ensure_loaded(user_id)
+        session = bot_app.store.create(user_id, payload.name)
+        await bot_app.store.save(user_id, session)
+        return {
+            "id": bot_app.store.active_id(user_id),
+            "name": bot_app.store.active_name(user_id),
+        }
+
+    @app.post("/api/sessions/select")
+    async def select_session(
+        payload: SessionSelectRequest, request: Request
+    ) -> dict[str, str]:
+        user_id = authenticated_user(request)
+        check_origin(request)
+        check_csrf(request)
+        await bot_app.store.ensure_loaded(user_id)
+        session = bot_app.store.select(user_id, payload.session_id)
+        if session is None:
+            raise HTTPException(status_code=404, detail="Сессия не найдена")
+        await bot_app.store.save(user_id, session)
+        return {
+            "id": bot_app.store.active_id(user_id),
+            "name": bot_app.store.active_name(user_id),
+        }
+
+    @app.post("/api/sessions/rename")
+    async def rename_session(
+        payload: SessionRenameRequest, request: Request
+    ) -> dict[str, str]:
+        user_id = authenticated_user(request)
+        check_origin(request)
+        check_csrf(request)
+        await bot_app.store.ensure_loaded(user_id)
+        name = payload.name.strip()
+        if not name or not bot_app.store.rename_active(user_id, name):
+            raise HTTPException(status_code=422, detail="Введите непустое имя сессии")
+        await bot_app.store.save(user_id, bot_app.store.get(user_id))
+        return {"id": bot_app.store.active_id(user_id), "name": name[:40]}
+
+    @app.get("/api/health")
+    async def health() -> dict[str, str]:
+        return {"status": "ok"}
+
+    @app.post("/api/auth/telegram")
+    async def telegram_login(payload: TelegramLogin, request: Request) -> Response:
+        check_origin(request)
+        user_id = verify_telegram_login(payload.data, settings.bot_token)
+        if user_id is None or user_id not in settings.allowed_user_ids:
+            raise HTTPException(status_code=403, detail="Доступ закрыт")
+
+        csrf_token = secrets.token_urlsafe(32)
+        response = Response(
+            content='{"ok":true}',
+            media_type="application/json",
+        )
+        response.set_cookie(
+            SESSION_COOKIE,
+            serializer.dumps({"uid": user_id}),
+            max_age=SESSION_MAX_AGE,
+            httponly=True,
+            secure=True,
+            samesite="lax",
+            path="/",
+        )
+        response.set_cookie(
+            CSRF_COOKIE,
+            csrf_token,
+            max_age=SESSION_MAX_AGE,
+            httponly=False,
+            secure=True,
+            samesite="lax",
+            path="/",
+        )
+        return response
+
+    @app.get("/api/me")
+    async def me(request: Request) -> dict[str, int]:
+        return {"user_id": authenticated_user(request)}
+
+    @app.post("/api/chat")
+    async def chat(payload: ChatRequest, request: Request) -> dict[str, Any]:
+        user_id = authenticated_user(request)
+        check_origin(request)
+        check_csrf(request)
+
+        await bot_app.store.ensure_loaded(user_id)
+        session = bot_app.store.get(user_id)
+        message = _WebMessage(user_id)
+        completion = await bot_app._chat(
+            message,  # type: ignore[arg-type]
+            session,
+            payload.message,
+            history_before=len(session.history),
+            return_completion=True,
+        )
+        if completion is None:
+            detail = (
+                message.answers[-1]
+                if message.answers
+                else ("Не удалось получить ответ от модели.")
+            )
+            raise HTTPException(status_code=502, detail=detail)
+
+        return {
+            "text": completion.text,
+            "reasoning": completion.reasoning
+            if session.settings.show_reasoning
+            else "",
+            "sources": completion.sources,
+            "model": session.settings.model,
+            "input_tokens": completion.input_tokens,
+            "output_tokens": completion.output_tokens,
+            "cost": completion.cost,
+        }
+
+    @app.post("/api/chat/upload")
+    async def chat_upload(
+        request: Request,
+        files: Annotated[list[UploadFile], File()],
+        message_text: Annotated[str, Form(max_length=20_000)] = "",
+    ) -> dict[str, Any]:
+        user_id = authenticated_user(request)
+        check_origin(request)
+        check_csrf(request)
+
+        if not files or len(files) > 10:
+            raise HTTPException(
+                status_code=422,
+                detail="Выберите от 1 до 10 файлов.",
+            )
+
+        await bot_app.store.ensure_loaded(user_id)
+        session = bot_app.store.get(user_id)
+        model = get_model(session.settings.model)
+
+        images: list[str] = []
+        file_parts: list[dict[str, object]] = []
+        text_parts: list[str] = []
+        total_bytes = 0
+
+        for upload in files:
+            filename = upload.filename or "upload"
+            data = await upload.read(10_000_001 - total_bytes)
+            total_bytes += len(data)
+            if total_bytes > 10_000_000:
+                raise HTTPException(
+                    status_code=413,
+                    detail="Общий размер файлов превышает 10 МБ.",
+                )
+            if not data:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"Файл «{filename}» пустой.",
+                )
+
+            image_mime = sniff_mime(data)
+            if image_mime is not None:
+                if len(data) > MAX_IMAGE_BYTES:
+                    raise HTTPException(
+                        status_code=413,
+                        detail=f"Изображение «{filename}» больше 2 МБ.",
+                    )
+                if model is None or not model.capabilities.vision:
+                    raise HTTPException(
+                        status_code=422,
+                        detail="Текущая модель не поддерживает изображения.",
+                    )
+                images.append(to_data_url(data, image_mime))
+                text_parts.append(f"Изображение: {filename}")
+                continue
+
+            try:
+                document = prepare_document(filename, data)
+            except DocumentError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from None
+
+            if document.is_office:
+                raise HTTPException(
+                    status_code=422,
+                    detail="Поддерживаются изображения, PDF, TXT и MD.",
+                )
+            if document.text is not None:
+                text_parts.append(
+                    format_text_document(document.filename, document.text)
+                )
+            elif document.is_pdf:
+                file_parts.append(pdf_file_part(document))
+                text_parts.append(f"PDF-документ: {document.filename}")
+            else:
+                raise HTTPException(
+                    status_code=422,
+                    detail="Поддерживаются изображения, PDF, TXT и MD.",
+                )
+
+        prompt = message_text.strip()
+        attachment_notes = "\\n".join(text_parts)
+        if prompt and attachment_notes:
+            prompt = f"{prompt}\\n\\n{attachment_notes}"
+        elif attachment_notes:
+            prompt = f"Проанализируй приложенные материалы.\\n\\n{attachment_notes}"
+        else:
+            prompt = prompt or "Проанализируй приложенные изображения."
+
+        try:
+            completion = await bot_app._chat(
+                _WebMessage(user_id),  # type: ignore[arg-type]
+                session,
+                prompt,
+                images=images or None,
+                file_parts=file_parts or None,
+                history_before=len(session.history),
+                return_completion=True,
+            )
+        finally:
+            if file_parts:
+                async with session.lock:
+                    for history_message in session.history:
+                        if history_message.file_parts is file_parts:
+                            history_message.file_parts = []
+                            history_message.content += (
+                                "\\n[PDF-файлы были приложены только "
+                                "к предыдущему запросу]"
+                            )
+                            await bot_app.store.save(user_id, session)
+                            break
+
+        if completion is None:
+            raise HTTPException(
+                status_code=502,
+                detail="Не удалось получить ответ от модели.",
+            )
+
+        return {
+            "text": completion.text,
+            "reasoning": completion.reasoning
+            if session.settings.show_reasoning
+            else "",
+            "sources": completion.sources,
+            "model": session.settings.model,
+        }
+
+    @app.get("/api/export")
+    async def export_markdown(request: Request) -> Response:
+        user_id = authenticated_user(request)
+        await bot_app.store.ensure_loaded(user_id)
+        session = bot_app.store.get(user_id)
+        async with session.lock:
+            active_id = bot_app.store.active_id(user_id)
+            item = next(
+                entry
+                for entry in bot_app.store.list_sessions(user_id)
+                if entry.id == active_id
+            )
+            now = datetime.now(UTC)
+            body = render_session_markdown(item, active=True, exported_at=now)
+            filename = quote(session_filename(item, now))
+        return Response(
+            content=body.encode("utf-8-sig"),
+            media_type="text/markdown",
+            headers={"Content-Disposition": f"attachment; filename*=UTF-8''{filename}"},
+        )
+
+    @app.post("/api/logout")
+    async def logout(request: Request) -> Response:
+        authenticated_user(request)
+        check_origin(request)
+        check_csrf(request)
+        response = Response(content='{"ok":true}', media_type="application/json")
+        response.delete_cookie(SESSION_COOKIE, path="/", secure=True, httponly=True)
+        response.delete_cookie(CSRF_COOKIE, path="/", secure=True)
+        return response
+
+    return app

@@ -1,0 +1,449 @@
+"""Тесты веб API: allowlist, cookie/CSRF и полный ответ."""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import time
+from typing import Any
+
+from fastapi.testclient import TestClient
+
+from chat_bot.bot import BotApp
+from chat_bot.config import Settings
+from chat_bot.llm import Completion
+from chat_bot.settings import UserSettings
+from chat_bot.state import SessionStore
+from chat_bot.web_api import CSRF_COOKIE, EXPECTED_ORIGIN, create_web_app
+
+BOT_TOKEN = "123456:secret-token"
+ALLOWED_UID = 201821839
+MODEL = "anthropic/claude-sonnet-5.5"
+
+
+class FakeLLM:
+    def __init__(self, text: str) -> None:
+        self.text = text
+
+    async def complete(self, **kwargs: Any) -> Completion:
+        return Completion(text=self.text)
+
+    async def close(self) -> None:
+        return None
+
+
+def _signed_login(user_id: int) -> dict[str, str | int]:
+    fields: dict[str, str | int] = {
+        "id": user_id,
+        "auth_date": int(time.time()),
+        "first_name": "Тест",
+    }
+    check_string = "\n".join(f"{key}={value}" for key, value in sorted(fields.items()))
+    secret_key = hashlib.sha256(BOT_TOKEN.encode()).digest()
+    signature = hmac.new(secret_key, check_string.encode(), hashlib.sha256).hexdigest()
+    return {**fields, "hash": signature}
+
+
+def _client(answer: str = "готово") -> TestClient:
+    settings = Settings(
+        bot_token=BOT_TOKEN,
+        routerai_api_key="test-key",
+        default_model=MODEL,
+        allowed_user_ids=frozenset({ALLOWED_UID}),
+        web_bot_username="thisis_chat_bot",
+        web_session_secret="test-web-session-secret",
+    )
+    store = SessionStore(
+        defaults=UserSettings(model=MODEL),
+        max_history=0,
+    )
+    bot_app = BotApp(settings, store, FakeLLM(answer))  # type: ignore[arg-type]
+    return TestClient(
+        create_web_app(settings, bot_app),
+        base_url="https://chat.free-example.online",
+    )
+
+
+def _login(client: TestClient, user_id: int = ALLOWED_UID) -> None:
+    response = client.post(
+        "/api/auth/telegram",
+        json={"data": _signed_login(user_id)},
+        headers={"Origin": EXPECTED_ORIGIN},
+    )
+    assert response.status_code == 200
+
+
+def test_chat_requires_login() -> None:
+    client = _client()
+
+    response = client.post(
+        "/api/chat",
+        json={"message": "привет"},
+        headers={"Origin": EXPECTED_ORIGIN},
+    )
+
+    assert response.status_code == 401
+
+
+def test_telegram_login_rejects_user_outside_allowlist() -> None:
+    client = _client()
+
+    response = client.post(
+        "/api/auth/telegram",
+        json={"data": _signed_login(ALLOWED_UID + 1)},
+        headers={"Origin": EXPECTED_ORIGIN},
+    )
+
+    assert response.status_code == 403
+
+
+def test_chat_requires_csrf_token() -> None:
+    client = _client()
+    _login(client)
+
+    response = client.post(
+        "/api/chat",
+        json={"message": "привет"},
+        headers={"Origin": EXPECTED_ORIGIN},
+    )
+
+    assert response.status_code == 403
+
+
+def test_chat_returns_full_answer() -> None:
+    answer = "полный ответ " * 2_000
+    client = _client(answer)
+    _login(client)
+    csrf = client.cookies.get(CSRF_COOKIE)
+    assert csrf
+
+    response = client.post(
+        "/api/chat",
+        json={"message": "покажи полный ответ"},
+        headers={
+            "Origin": EXPECTED_ORIGIN,
+            "X-CSRF-Token": csrf,
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["text"] == answer
+    assert len(response.json()["text"]) > 20_000
+
+
+def test_chat_rejects_wrong_origin() -> None:
+    client = _client()
+    _login(client)
+
+    response = client.post(
+        "/api/chat",
+        json={"message": "привет"},
+        headers={"Origin": "https://attacker.example"},
+    )
+
+    assert response.status_code == 403
+
+
+def test_web_assets_are_served() -> None:
+    client = _client()
+
+    assert client.get("/").status_code == 200
+    assert "Чат без забот" in client.get("/").text
+    assert client.get("/style.css").status_code == 200
+    assert client.get("/app.js").status_code == 200
+
+
+def test_chat_reply_is_available_in_reloaded_history() -> None:
+    answer = "ответ целиком " * 2_000
+    client = _client(answer)
+    _login(client)
+    csrf = client.cookies.get(CSRF_COOKIE)
+    assert csrf
+    headers = {"Origin": EXPECTED_ORIGIN, "X-CSRF-Token": csrf}
+
+    response = client.post(
+        "/api/chat",
+        json={"message": "проверка общей истории"},
+        headers=headers,
+    )
+    history = client.get("/api/history")
+
+    assert response.status_code == 200
+    assert response.json()["text"] == answer
+    assert history.status_code == 200
+    assert history.json()["messages"][-2]["content"] == "проверка общей истории"
+    assert history.json()["messages"][-1]["content"] == answer
+
+
+def test_web_can_create_and_switch_sessions() -> None:
+    client = _client()
+    _login(client)
+    csrf = client.cookies.get(CSRF_COOKIE)
+    assert csrf
+    headers = {"Origin": EXPECTED_ORIGIN, "X-CSRF-Token": csrf}
+
+    original_id = client.get("/api/sessions").json()["active_id"]
+    first_chat = client.post(
+        "/api/chat",
+        json={"message": "сообщение первой сессии"},
+        headers=headers,
+    )
+    assert first_chat.status_code == 200
+
+    created = client.post(
+        "/api/sessions",
+        json={"name": "Веб-сессия"},
+        headers=headers,
+    )
+    assert created.status_code == 200
+    new_id = created.json()["id"]
+    assert created.json()["name"] == "Веб-сессия"
+    assert client.get("/api/history").json()["messages"] == []
+
+    second_chat = client.post(
+        "/api/chat",
+        json={"message": "сообщение второй сессии"},
+        headers=headers,
+    )
+    assert second_chat.status_code == 200
+
+    listed = client.get("/api/sessions").json()
+    assert len(listed["sessions"]) == 2
+    assert listed["active_id"] == new_id
+
+    switched = client.post(
+        "/api/sessions/select",
+        json={"session_id": original_id},
+        headers=headers,
+    )
+    assert switched.status_code == 200
+    assert switched.json()["id"] == original_id
+
+    history = client.get("/api/history").json()
+    contents = [message["content"] for message in history["messages"]]
+    assert "сообщение первой сессии" in contents
+    assert "сообщение второй сессии" not in contents
+
+
+def test_session_mutation_requires_csrf() -> None:
+    client = _client()
+    _login(client)
+
+    response = client.post(
+        "/api/sessions",
+        json={"name": "без CSRF"},
+        headers={"Origin": EXPECTED_ORIGIN},
+    )
+
+    assert response.status_code == 403
+
+
+def test_balance_requires_login() -> None:
+    client = _client()
+
+    response = client.get("/api/balance")
+
+    assert response.status_code == 401
+
+
+def test_balance_reads_credits_from_routerai(monkeypatch) -> None:
+    import io
+    import json
+
+    import chat_bot.web_api as web_api
+
+    client = _client()
+    _login(client)
+    monkeypatch.setattr(
+        web_api,
+        "urlopen",
+        lambda *args, **kwargs: io.BytesIO(
+            json.dumps({"data": {"credits": 12.345}}).encode()
+        ),
+    )
+
+    response = client.get("/api/balance")
+
+    assert response.status_code == 200
+    assert response.json() == {"credits": 12.345}
+
+
+def test_web_can_rename_active_session() -> None:
+    client = _client()
+    _login(client)
+    csrf = client.cookies.get(CSRF_COOKIE)
+    assert csrf
+    headers = {"Origin": EXPECTED_ORIGIN, "X-CSRF-Token": csrf}
+
+    response = client.post(
+        "/api/sessions/rename",
+        json={"name": "Переименовано из веба"},
+        headers=headers,
+    )
+
+    assert response.status_code == 200
+    assert response.json()["name"] == "Переименовано из веба"
+    sessions = client.get("/api/sessions").json()["sessions"]
+    assert sessions[0]["name"] == "Переименовано из веба"
+
+
+def test_web_rename_requires_csrf() -> None:
+    client = _client()
+    _login(client)
+
+    response = client.post(
+        "/api/sessions/rename",
+        json={"name": "Без CSRF"},
+        headers={"Origin": EXPECTED_ORIGIN},
+    )
+
+    assert response.status_code == 403
+
+
+def test_model_list_requires_login() -> None:
+    client = _client()
+
+    response = client.get("/api/models")
+
+    assert response.status_code == 401
+
+
+def test_web_can_select_model() -> None:
+    client = _client()
+    _login(client)
+    csrf = client.cookies.get(CSRF_COOKIE)
+    assert csrf
+    headers = {"Origin": EXPECTED_ORIGIN, "X-CSRF-Token": csrf}
+
+    response = client.post(
+        "/api/model",
+        json={"model_id": "openai/gpt-6-luna"},
+        headers=headers,
+    )
+
+    assert response.status_code == 200
+    assert response.json()["id"] == "openai/gpt-6-luna"
+    assert client.get("/api/history").json()["model"] == "openai/gpt-6-luna"
+
+
+def test_web_rejects_unknown_model() -> None:
+    client = _client()
+    _login(client)
+    csrf = client.cookies.get(CSRF_COOKIE)
+    assert csrf
+
+    response = client.post(
+        "/api/model",
+        json={"model_id": "unknown/model"},
+        headers={"Origin": EXPECTED_ORIGIN, "X-CSRF-Token": csrf},
+    )
+
+    assert response.status_code == 422
+
+
+def test_web_uploads_utf8_text_file() -> None:
+    client = _client()
+    _login(client)
+    csrf = client.cookies.get(CSRF_COOKIE)
+    assert csrf
+
+    response = client.post(
+        "/api/chat/upload",
+        data={"message_text": "Изучи файл"},
+        files=[("files", ("notes.md", "# Заголовок\nТекст".encode(), "text/markdown"))],
+        headers={"Origin": EXPECTED_ORIGIN, "X-CSRF-Token": csrf},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["text"] == "готово"
+
+
+def test_web_upload_rejects_unsupported_file() -> None:
+    client = _client()
+    _login(client)
+    csrf = client.cookies.get(CSRF_COOKIE)
+    assert csrf
+
+    response = client.post(
+        "/api/chat/upload",
+        files=[
+            ("files", ("payload.exe", b"not-supported", "application/octet-stream"))
+        ],
+        headers={"Origin": EXPECTED_ORIGIN, "X-CSRF-Token": csrf},
+    )
+
+    assert response.status_code == 422
+
+
+def test_web_upload_rejects_file_over_limit() -> None:
+    client = _client()
+    _login(client)
+    csrf = client.cookies.get(CSRF_COOKIE)
+    assert csrf
+
+    response = client.post(
+        "/api/chat/upload",
+        files=[("files", ("large.txt", b"x" * 10_000_001, "text/plain"))],
+        headers={"Origin": EXPECTED_ORIGIN, "X-CSRF-Token": csrf},
+    )
+
+    assert response.status_code == 413
+
+
+def test_markdown_export_requires_login() -> None:
+    client = _client()
+
+    response = client.get("/api/export")
+
+    assert response.status_code == 401
+
+
+def test_markdown_export_contains_active_session() -> None:
+    client = _client()
+    _login(client)
+    csrf = client.cookies.get(CSRF_COOKIE)
+    assert csrf
+    client.post(
+        "/api/chat",
+        json={"message": "экспортируемый вопрос"},
+        headers={"Origin": EXPECTED_ORIGIN, "X-CSRF-Token": csrf},
+    )
+
+    response = client.get("/api/export")
+
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/markdown")
+    assert "экспортируемый вопрос" in response.content.decode("utf-8-sig")
+    assert "attachment;" in response.headers["content-disposition"]
+
+
+def test_web_uploads_multiple_files_in_one_chat_turn(monkeypatch) -> None:
+    from chat_bot.bot import BotApp
+
+    calls = 0
+    original = BotApp._chat
+
+    async def counted_chat(self, *args, **kwargs):
+        nonlocal calls
+        calls += 1
+        return await original(self, *args, **kwargs)
+
+    monkeypatch.setattr(BotApp, "_chat", counted_chat)
+    client = _client()
+    _login(client)
+    csrf = client.cookies.get(CSRF_COOKIE)
+    assert csrf
+
+    response = client.post(
+        "/api/chat/upload",
+        data={"message_text": "Сравни файлы"},
+        files=[
+            ("files", ("one.txt", b"first text", "text/plain")),
+            ("files", ("two.md", b"# second", "text/markdown")),
+        ],
+        headers={"Origin": EXPECTED_ORIGIN, "X-CSRF-Token": csrf},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["text"] == "готово"
+    assert calls == 1

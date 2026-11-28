@@ -61,6 +61,10 @@ class Session:
     # Эвристическая оценка тех же messages, что дали last_input_tokens.
     # Отношение этих двух даёт коэффициент пересчёта эвристики в реальность.
     last_estimate_tokens: int = 0
+    total_input_tokens: int = 0
+    total_output_tokens: int = 0
+    total_cache_read_tokens: int = 0
+    total_cost_rub: float = 0.0
 
     def add(
         self,
@@ -152,6 +156,7 @@ class SessionStore:
         self._storage = storage
         self._chats: dict[int, ChatSessions] = {}
         self._loaded: set[int] = set()
+        self._load_locks: dict[int, asyncio.Lock] = {}
 
     @property
     def max_history(self) -> int:
@@ -283,21 +288,32 @@ class SessionStore:
 
     async def ensure_loaded(self, chat_id: int) -> Session:
         """Восстановить набор сессий чата с диска при первом обращении."""
-        if chat_id in self._loaded:
-            return self.get(chat_id)
-        self._loaded.add(chat_id)
-        session = self.get(chat_id)
-        if self._storage is None or not self._storage.enabled:
-            return session
-        raw = await self._storage.load(chat_id)
-        if raw is None:
-            return session
-        restored = restore_chat(raw, self._defaults, self._max_history)
-        if restored is None:
-            logger.warning("сессии чата %s в базе нечитаемы, начинаем заново", chat_id)
-            return session
-        self._chats[chat_id] = restored
-        return restored.active
+        lock = self._load_locks.setdefault(chat_id, asyncio.Lock())
+        async with lock:
+            if chat_id in self._loaded:
+                return self.get(chat_id)
+
+            session = self.get(chat_id)
+            if self._storage is None or not self._storage.enabled:
+                self._loaded.add(chat_id)
+                return session
+
+            raw = await self._storage.load(chat_id)
+            if raw is None:
+                self._loaded.add(chat_id)
+                return session
+
+            restored = restore_chat(raw, self._defaults, self._max_history)
+            if restored is None:
+                logger.warning(
+                    "сессии чата %s в базе нечитаемы, начинаем заново", chat_id
+                )
+                self._loaded.add(chat_id)
+                return session
+
+            self._chats[chat_id] = restored
+            self._loaded.add(chat_id)
+            return restored.active
 
     async def save(self, chat_id: int, session: Session) -> None:
         if self._storage is None or not self._storage.enabled:

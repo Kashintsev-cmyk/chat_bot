@@ -239,3 +239,108 @@ def test_export_document_has_utf8_bom_and_readable_russian() -> None:
 
     assert document.data.startswith(b"\xef\xbb\xbf")
     assert "# Сессия: Основная" in document.data.decode("utf-8-sig")
+
+
+@pytest.mark.asyncio
+async def test_chat_can_return_full_completion_without_telegram_send() -> None:
+    answer = "полный ответ " * 1_000
+    llm = RecordingLLM()
+    llm.completion = Completion(text=answer)
+    app, store = _app(llm)
+    session = store.get(UID)
+    message = FakeMessage()
+
+    completion = await app._chat(
+        message,  # type: ignore[arg-type]
+        session,
+        "покажи полный ответ",
+        history_before=len(session.history),
+        return_completion=True,
+    )
+
+    assert completion is llm.completion
+    assert completion.text == answer
+    assert message.answers == []
+    assert session.history[-1].content == answer
+
+
+@pytest.mark.asyncio
+async def test_chat_uses_exact_routerai_generation_usage(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    llm = RecordingLLM()
+    llm.completion = Completion(
+        text="ответ",
+        input_tokens=327,
+        output_tokens=4050,
+        cache_read_tokens=140704,
+        cost=None,
+        response_id="rai-test-generation",
+    )
+    app, store = _app(llm)
+    session = store.get(UID)
+    expected_session_id = store.active_id(UID)
+
+    def fake_fetch(base_url: str, api_key: str, generation_id: str):
+        assert generation_id == "rai-test-generation"
+        return SimpleNamespace(
+            session_id=expected_session_id,
+            input_tokens=327,
+            cached_input_tokens=140704,
+            output_tokens=4050,
+            cost=0.3705718210584,
+        )
+
+    monkeypatch.setattr("chat_bot.bot.fetch_generation", fake_fetch)
+
+    await app._chat(
+        FakeMessage(),
+        session,
+        "вопрос",
+        return_completion=True,
+    )  # type: ignore[arg-type]
+
+    assert session.total_input_tokens == 327
+    assert session.total_cache_read_tokens == 140704
+    assert session.total_output_tokens == 4050
+    assert session.total_cost_rub == pytest.approx(0.3705718210584)
+
+
+@pytest.mark.asyncio
+async def test_chat_falls_back_if_routerai_session_id_mismatches(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    llm = RecordingLLM()
+    llm.completion = Completion(
+        text="ответ",
+        input_tokens=100,
+        output_tokens=20,
+        cache_read_tokens=30,
+        cost=0.25,
+        response_id="rai-test-generation",
+    )
+    app, store = _app(llm)
+    session = store.get(UID)
+
+    monkeypatch.setattr(
+        "chat_bot.bot.fetch_generation",
+        lambda *args: SimpleNamespace(
+            session_id="different-session",
+            input_tokens=900,
+            cached_input_tokens=800,
+            output_tokens=700,
+            cost=9.99,
+        ),
+    )
+
+    await app._chat(
+        FakeMessage(),
+        session,
+        "вопрос",
+        return_completion=True,
+    )  # type: ignore[arg-type]
+
+    assert session.total_input_tokens == 100
+    assert session.total_cache_read_tokens == 30
+    assert session.total_output_tokens == 20
+    assert session.total_cost_rub == pytest.approx(0.25)
