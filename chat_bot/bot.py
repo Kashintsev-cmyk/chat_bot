@@ -874,13 +874,15 @@ class BotApp:
                 cache_share = completion.cache_read_tokens / completion.input_tokens
                 logger.info(
                     "usage: model=%s in=%d cache_read=%d (%.0f%%) cache_write=%d "
-                    "out=%d",
+                    "out=%d finish_reason=%s max_tokens=%d",
                     s.model,
                     completion.input_tokens,
                     completion.cache_read_tokens,
                     cache_share * 100,
                     completion.cache_write_tokens,
                     completion.output_tokens,
+                    completion.finish_reason or "unknown",
+                    s.max_tokens,
                 )
             if not completion.text.strip():
                 _rollback(session, history_before)
