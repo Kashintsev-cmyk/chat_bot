@@ -6,7 +6,7 @@ import json
 import math
 from dataclasses import dataclass
 from urllib.error import HTTPError
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, urlopen
 
 
@@ -83,6 +83,9 @@ def fetch_generation(
     timeout: float = 10,
 ) -> GenerationUsage:
     """Запросить конкретную генерацию; секреты и тело ошибок не логируются."""
+    parsed_base = urlsplit(base_url)
+    if parsed_base.scheme != "https" or not parsed_base.hostname:
+        raise ValueError("RouterAI base URL must use HTTPS")
     url = f"{base_url.rstrip('/')}/generation?{urlencode({'id': generation_id})}"
     request = Request(
         url,
@@ -92,7 +95,7 @@ def fetch_generation(
         },
     )
     try:
-        with urlopen(request, timeout=timeout) as response:
+        with urlopen(request, timeout=timeout) as response:  # nosec B310
             payload = json.load(response)
     except HTTPError as exc:
         raise RuntimeError(

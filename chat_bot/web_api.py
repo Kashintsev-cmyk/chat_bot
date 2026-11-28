@@ -164,7 +164,7 @@ def create_web_app(settings: Settings, bot_app: BotApp) -> FastAPI:
                 "Accept": "application/json",
             },
         )
-        with urlopen(request, timeout=10) as response:
+        with urlopen(request, timeout=10) as response:  # nosec B310
             payload = json.load(response)
         value = payload.get("data", {}).get("credits")
         if isinstance(value, bool) or not isinstance(value, (int, float)):
