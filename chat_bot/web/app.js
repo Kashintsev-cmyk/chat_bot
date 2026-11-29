@@ -8,6 +8,16 @@ const messageList = $("#messages");
 const input = $("#message-input");
 const sendButton = $("#send-button");
 let csrfToken = "";
+let webSearchEnabled = false;
+const modelWebSearch = new Map();
+
+function updateWebSearchButton() {
+  const button = $("#web-search-toggle");
+  const supported = modelWebSearch.get($("#model-select").value) === true;
+  button.disabled = !supported;
+  button.setAttribute("aria-pressed", String(supported && webSearchEnabled));
+  button.textContent = webSearchEnabled ? "◎ Поиск включён" : "◎ Умный поиск";
+}
 
 async function api(path, options = {}) {
   const headers = new Headers(options.headers || {});
@@ -94,6 +104,7 @@ function addMessage(role, text) {
   label.textContent = role === "user" ? "Вы" : "Ассистент";
 
   const content = document.createElement("div");
+  content.className = "message-content";
   if (role === "assistant") {
     renderAssistantText(content, text);
   } else {
@@ -105,6 +116,86 @@ function addMessage(role, text) {
   messageList.scrollTop = messageList.scrollHeight;
 }
 
+let chatSearchMatches = [];
+let currentChatSearchMatch = -1;
+
+function applyChatSearch() {
+  messageList.querySelectorAll("mark.chat-search-hit").forEach((mark) => {
+    mark.replaceWith(document.createTextNode(mark.textContent || ""));
+  });
+  messageList.normalize();
+
+  const query = $("#chat-search-input").value.trim();
+  if (!query) {
+    chatSearchMatches = [];
+    currentChatSearchMatch = -1;
+    $("#chat-search-count").textContent = "0 / 0";
+    return;
+  }
+
+  const walker = document.createTreeWalker(messageList, NodeFilter.SHOW_TEXT, {
+    acceptNode(node) {
+      return node.parentElement?.closest(".message-content")
+        ? NodeFilter.FILTER_ACCEPT
+        : NodeFilter.FILTER_REJECT;
+    },
+  });
+  const textNodes = [];
+  while (walker.nextNode()) textNodes.push(walker.currentNode);
+
+  const needle = query.toLocaleLowerCase();
+  for (const node of textNodes) {
+    const text = node.nodeValue || "";
+    const lower = text.toLocaleLowerCase();
+    const ranges = [];
+    let from = 0;
+    while (true) {
+      const index = lower.indexOf(needle, from);
+      if (index < 0) break;
+      ranges.push([index, index + query.length]);
+      from = index + Math.max(query.length, 1);
+    }
+
+    for (const [start, end] of ranges.reverse()) {
+      const after = node.splitText(end);
+      const matched = node.splitText(start);
+      const mark = document.createElement("mark");
+      mark.className = "chat-search-hit";
+      matched.parentNode.replaceChild(mark, matched);
+      mark.append(matched);
+      node.parentNode.insertBefore(mark, after);
+    }
+  }
+
+  chatSearchMatches = Array.from(messageList.querySelectorAll("mark.chat-search-hit"));
+  currentChatSearchMatch = chatSearchMatches.length ? 0 : -1;
+  updateChatSearchSelection();
+}
+
+function updateChatSearchSelection() {
+  chatSearchMatches.forEach((match, index) => {
+    match.classList.toggle("current", index === currentChatSearchMatch);
+  });
+  const count = chatSearchMatches.length;
+  $("#chat-search-count").textContent = count
+    ? `${currentChatSearchMatch + 1} / ${count}`
+    : "0 / 0";
+  if (count) {
+    chatSearchMatches[currentChatSearchMatch].scrollIntoView({
+      behavior: "smooth",
+      block: "center",
+    });
+  }
+}
+
+function moveChatSearch(direction) {
+  if (!chatSearchMatches.length) return;
+  currentChatSearchMatch =
+    (currentChatSearchMatch + direction + chatSearchMatches.length) %
+    chatSearchMatches.length;
+  updateChatSearchSelection();
+}
+
 async function loadHistory() {
   const data = await api("/api/history");
   $("#session-name").textContent = data.session_name || "Основная";
@@ -113,6 +204,12 @@ async function loadHistory() {
   $("#cached-tokens").textContent = Number(data.total_cache_read_tokens || 0).toLocaleString("ru-RU");
   $("#output-tokens").textContent = Number(data.total_output_tokens || 0).toLocaleString("ru-RU");
   $("#session-cost").textContent = `${Number(data.total_cost_rub || 0).toFixed(2)} ₽`;
+  webSearchEnabled = Boolean(data.web_search);
+  updateWebSearchButton();
+  const contextTokens = Number(data.last_context_tokens || 0);
+  const contextBudget = Number(data.context_budget || 0);
+  $("#context-usage").textContent =
+    `${contextTokens.toLocaleString("ru-RU")} / ${contextBudget.toLocaleString("ru-RU")}`;
   messageList.replaceChildren();
 
   if (data.summary) {
@@ -132,27 +229,63 @@ async function loadModels(selectedModel) {
   const data = await api("/api/models");
   const select = $("#model-select");
   select.replaceChildren();
+  modelWebSearch.clear();
 
   for (const model of data.models || []) {
     const option = document.createElement("option");
     option.value = model.id;
-    option.textContent = `${model.title} · ${model.tier}`;
+    option.textContent = model.title;
     option.selected = model.id === selectedModel;
+    modelWebSearch.set(model.id, Boolean(model.web_search));
     select.append(option);
   }
+  updateWebSearchButton();
 }
 
 async function loadSessions() {
   const data = await api("/api/sessions");
-  const select = $("#session-select");
-  select.replaceChildren();
+  const list = $("#session-list");
+  list.replaceChildren();
 
   for (const session of data.sessions || []) {
-    const option = document.createElement("option");
-    option.value = session.id;
-    option.textContent = session.name;
-    option.selected = session.active;
-    select.append(option);
+    const row = document.createElement("div");
+    row.className = `session-row${session.active ? " active" : ""}`;
+    row.dataset.sessionId = session.id;
+
+    const name = document.createElement("button");
+    name.type = "button";
+    name.className = "session-item";
+    name.setAttribute("role", "option");
+    name.setAttribute("aria-selected", String(Boolean(session.active)));
+    name.textContent = session.name;
+
+    const more = document.createElement("button");
+    more.type = "button";
+    more.className = "session-more";
+    more.textContent = "⋯";
+    more.setAttribute("aria-label", `Действия: ${session.name}`);
+    more.setAttribute("aria-expanded", "false");
+
+    const menu = document.createElement("div");
+    menu.className = "session-menu hidden";
+    menu.setAttribute("role", "menu");
+
+    for (const [action, label] of [
+      ["rename", "Переименовать"],
+      ["download", "Скачать"],
+      ["delete", "Удалить"],
+    ]) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = `session-menu-action${action === "delete" ? " danger" : ""}`;
+      button.dataset.action = action;
+      button.setAttribute("role", "menuitem");
+      button.textContent = label;
+      menu.append(button);
+    }
+
+    row.append(name, more, menu);
+    list.append(row);
   }
 }
 
@@ -245,7 +378,7 @@ $("#chat-form").addEventListener("submit", async (event) => {
   const attachmentLabel = files.map((file) => `📎 ${file.name}`).join(", ");
   addMessage("user", [text, attachmentLabel].filter(Boolean).join("\\n"));
   input.value = "";
-  input.style.height = "auto";
+  resizeComposerInput();
   sendButton.disabled = true;
   $("#status").textContent = "Модель готовит ответ…";
 
@@ -272,6 +405,11 @@ $("#chat-form").addEventListener("submit", async (event) => {
     $("#cached-tokens").textContent = Number(history.total_cache_read_tokens || 0).toLocaleString("ru-RU");
     $("#output-tokens").textContent = Number(history.total_output_tokens || 0).toLocaleString("ru-RU");
     $("#session-cost").textContent = `${Number(history.total_cost_rub || 0).toFixed(2)} ₽`;
+    const contextTokens = Number(history.last_context_tokens || 0);
+    const contextBudget = Number(history.context_budget || 0);
+    $("#context-usage").textContent =
+      `${contextTokens.toLocaleString("ru-RU")} / ${contextBudget.toLocaleString("ru-RU")}`;
+    await loadBalance();
 
     for (const source of result.sources || []) {
       const link = document.createElement("a");
@@ -292,25 +430,85 @@ $("#chat-form").addEventListener("submit", async (event) => {
   }
 });
 
-$("#export-session").addEventListener("click", async () => {
-  try {
-    const response = await fetch("/api/export", { credentials: "same-origin" });
-    if (!response.ok) throw new Error("Не удалось скачать Markdown");
-    const blob = await response.blob();
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = "session.md";
-    link.click();
-    URL.revokeObjectURL(url);
-  } catch (error) {
-    $("#status").textContent = error.message;
+const sessionsToggle = $("#sessions-toggle");
+const mobileLayout = window.matchMedia("(min-width: 0px)");
+
+function updateSessionsToggle() {
+  const sidebar = $("#sessions-sidebar");
+  const expanded = mobileLayout.matches
+    ? sidebar.classList.contains("open")
+    : !document.querySelector(".workspace").classList.contains("sidebar-collapsed");
+
+  sessionsToggle.setAttribute("aria-expanded", String(expanded));
+  sessionsToggle.setAttribute(
+    "aria-label",
+    expanded ? "Свернуть боковое меню" : "Открыть боковое меню",
+  );
+  sessionsToggle.textContent = expanded ? "×" : "☰";
+}
+
+function showSidebarSearch() {
+  const panel = $("#chat-search");
+  const actions = document.querySelector(".sidebar-top-actions");
+  actions.insertBefore(panel, $("#sessions-toggle"));
+  actions.classList.add("search-open");
+  panel.classList.remove("hidden");
+}
+
+function hideSidebarSearch() {
+  const panel = $("#chat-search");
+  const actions = document.querySelector(".sidebar-top-actions");
+  actions.classList.remove("search-open");
+  if (panel.parentElement === actions) {
+    panel.classList.add("hidden");
+    document.querySelector(".chat-heading").after(panel);
   }
+}
+
+$("#mobile-menu-toggle").addEventListener("click", () => {
+  $("#sessions-sidebar").classList.add("open");
+  showSidebarSearch();
+  updateSessionsToggle();
 });
 
-$("#sessions-toggle").addEventListener("click", () => {
-  $("#sessions-sidebar").classList.toggle("open");
+function closeInlineSearch() {
+  const panel = $("#chat-search");
+  document.querySelector(".mobile-topbar-actions").classList.remove("search-open");
+  document.querySelector(".sidebar-top-actions").classList.remove("search-open");
+  document.querySelector(".chat-heading").after(panel);
+}
+
+$("#mobile-search-toggle").addEventListener("click", () => {
+  const panel = $("#chat-search");
+  const actions = document.querySelector(".mobile-topbar-actions");
+
+  if (actions.classList.contains("search-open")) return;
+  actions.append(panel);
+  actions.classList.add("search-open");
+  panel.classList.remove("hidden");
+  $("#chat-search-input").focus();
 });
+
+$("#mobile-new-session").addEventListener("click", () => {
+  $("#new-session").click();
+});
+
+sessionsToggle.addEventListener("click", () => {
+  const sidebar = $("#sessions-sidebar");
+  const workspace = document.querySelector(".workspace");
+
+  if (sidebar.classList.contains("open")) {
+    sidebar.classList.remove("open");
+    hideSidebarSearch();
+  } else {
+    sidebar.classList.add("open");
+    showSidebarSearch();
+  }
+  updateSessionsToggle();
+});
+
+mobileLayout.addEventListener?.("change", updateSessionsToggle);
+updateSessionsToggle();
 
 $("#model-select").addEventListener("change", async (event) => {
   try {
@@ -319,6 +517,8 @@ $("#model-select").addEventListener("change", async (event) => {
       body: JSON.stringify({ model_id: event.target.value }),
     });
     $("#model-name").textContent = result.id;
+    await loadHistory();
+    updateWebSearchButton();
   } catch (error) {
     $("#status").textContent = error.message;
     await loadHistory();
@@ -326,34 +526,136 @@ $("#model-select").addEventListener("change", async (event) => {
   }
 });
 
-$("#session-select").addEventListener("change", async (event) => {
+$("#web-search-toggle").addEventListener("click", async () => {
+  const button = $("#web-search-toggle");
+  button.disabled = true;
   try {
-    await api("/api/sessions/select", {
+    const result = await api("/api/web-search", {
       method: "POST",
-      body: JSON.stringify({ session_id: event.target.value }),
+      body: JSON.stringify({ enabled: !webSearchEnabled }),
     });
-    await loadHistory();
-    $("#sessions-sidebar").classList.remove("open");
+    webSearchEnabled = Boolean(result.enabled);
   } catch (error) {
     $("#status").textContent = error.message;
-    await loadSessions();
+  } finally {
+    updateWebSearchButton();
   }
 });
 
-$("#rename-session").addEventListener("click", async () => {
-  const currentName = $("#session-name").textContent || "";
-  const name = window.prompt("Новое имя сессии:", currentName);
-  if (name === null || !name.trim()) return;
+$("#session-list").addEventListener("click", async (event) => {
+  const row = event.target.closest(".session-row");
+  if (!row) return;
 
-  try {
-    await api("/api/sessions/rename", {
-      method: "POST",
-      body: JSON.stringify({ name: name.trim() }),
-    });
-    await loadSessions();
-    await loadHistory();
-  } catch (error) {
-    $("#status").textContent = error.message;
+  const more = event.target.closest(".session-more");
+  if (more) {
+    const menu = row.querySelector(".session-menu");
+    const opening = menu.classList.contains("hidden");
+    document.querySelectorAll(".session-menu").forEach((item) => item.classList.add("hidden"));
+    document.querySelectorAll(".session-more").forEach((item) => item.setAttribute("aria-expanded", "false"));
+    menu.classList.toggle("hidden", !opening);
+    more.setAttribute("aria-expanded", String(opening));
+    return;
+  }
+
+  const action = event.target.closest(".session-menu-action");
+  if (action) {
+    const sessionId = row.dataset.sessionId;
+    const sessionName = row.querySelector(".session-item").textContent;
+    const wasActive = row.classList.contains("active");
+    row.querySelector(".session-menu").classList.add("hidden");
+    row.querySelector(".session-more").setAttribute("aria-expanded", "false");
+
+    try {
+      if (action.dataset.action === "rename") {
+        const name = window.prompt("Новое имя сессии:", sessionName);
+        if (name === null || !name.trim()) return;
+        await api("/api/sessions/rename", {
+          method: "POST",
+          body: JSON.stringify({ session_id: sessionId, name: name.trim() }),
+        });
+        await loadSessions();
+        if (wasActive) await loadHistory();
+      } else if (action.dataset.action === "delete") {
+        if (!window.confirm(`Удалить сессию «${sessionName}»? Это действие нельзя отменить.`)) return;
+        await api("/api/sessions/delete", {
+          method: "POST",
+          body: JSON.stringify({ session_id: sessionId }),
+        });
+        await loadSessions();
+        await loadHistory();
+      } else if (action.dataset.action === "download") {
+        const response = await fetch(
+          `/api/sessions/${encodeURIComponent(sessionId)}/export`,
+          { credentials: "same-origin" },
+        );
+        if (!response.ok) {
+          const body = await response.json().catch(() => ({}));
+          throw new Error(body.detail || "Не удалось скачать сессию");
+        }
+        const blob = await response.blob();
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = `${sessionName.replace(/[\\/:*?"<>|]/g, "_")}.md`;
+        link.click();
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
+    } catch (error) {
+      $("#status").textContent = error.message;
+    }
+    return;
+  }
+
+  if (event.target.closest(".session-item")) {
+    try {
+      await api("/api/sessions/select", {
+        method: "POST",
+        body: JSON.stringify({ session_id: row.dataset.sessionId }),
+      });
+      await loadSessions();
+      await loadHistory();
+      $("#sessions-sidebar").classList.remove("open");
+      hideSidebarSearch();
+    } catch (error) {
+      $("#status").textContent = error.message;
+      await loadSessions();
+    }
+  }
+});
+
+document.addEventListener("click", (event) => {
+  if (event.target.closest(".session-row")) return;
+  document.querySelectorAll(".session-menu").forEach((menu) => menu.classList.add("hidden"));
+  document.querySelectorAll(".session-more").forEach((button) => button.setAttribute("aria-expanded", "false"));
+});
+
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape") return;
+  document.querySelectorAll(".session-menu").forEach((menu) => menu.classList.add("hidden"));
+  document.querySelectorAll(".session-more").forEach((button) => button.setAttribute("aria-expanded", "false"));
+});
+
+$("#chat-search-toggle").addEventListener("click", () => {
+  showSidebarSearch();
+  $("#chat-search-input").focus();
+});
+
+$("#chat-search-close").addEventListener("click", () => {
+  $("#chat-search-input").value = "";
+  applyChatSearch();
+  $("#chat-search").classList.add("hidden");
+  closeInlineSearch();
+});
+
+$("#chat-search-input").addEventListener("input", applyChatSearch);
+$("#chat-search-prev").addEventListener("click", () => moveChatSearch(-1));
+$("#chat-search-next").addEventListener("click", () => moveChatSearch(1));
+$("#chat-search-input").addEventListener("keydown", (event) => {
+  if (event.key === "Enter") {
+    event.preventDefault();
+    moveChatSearch(event.shiftKey ? -1 : 1);
+  } else if (event.key === "Escape") {
+    $("#chat-search-close").click();
   }
 });
 
@@ -379,16 +681,25 @@ $("#logout").addEventListener("click", async () => {
   }
 });
 
-input.addEventListener("input", () => {
-  input.style.height = "auto";
-  input.style.height = `${Math.min(input.scrollHeight, 180)}px`;
-});
+function resizeComposerInput() {
+  const maxHeight = 240;
+  input.style.height = "0px";
+  const contentHeight = input.scrollHeight;
+  input.style.height = `${Math.max(54, Math.min(contentHeight, maxHeight))}px`;
+  input.style.overflowY = contentHeight > maxHeight ? "auto" : "hidden";
+}
+
+input.addEventListener("input", resizeComposerInput);
+resizeComposerInput();
 
 input.addEventListener("keydown", (event) => {
-  if (event.key === "Enter" && !event.shiftKey) {
-    event.preventDefault();
-    $("#chat-form").requestSubmit();
-  }
+  if (event.key !== "Enter" || event.shiftKey) return;
+
+  // На телефонах Enter добавляет новую строку; отправка — кнопкой со стрелкой.
+  if (window.matchMedia("(pointer: coarse)").matches) return;
+
+  event.preventDefault();
+  $("#chat-form").requestSubmit();
 });
 
 init();

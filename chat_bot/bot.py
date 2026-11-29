@@ -868,14 +868,19 @@ class BotApp:
             # Факт usage провайдера — база для триггера компрессии.
             # Эвристика estimate_tokens недооценивает в 2-3 раза, поэтому
             # сжимать по ней — ждать сжатия при реальных 150K+ токенах.
-            if completion.input_tokens > 0:
-                session.last_input_tokens = completion.input_tokens
+            # В chat.completions prompt_tokens (completion.input_tokens) уже
+            # включает кэшированные токены. cache_read_tokens — часть этого
+            # значения, поэтому не прибавляем его повторно.
+            context_tokens = completion.input_tokens
+            if context_tokens > 0:
+                session.last_input_tokens = context_tokens
                 session.last_estimate_tokens = estimate_tokens(session.history)
-                cache_share = completion.cache_read_tokens / completion.input_tokens
+                cache_share = completion.cache_read_tokens / context_tokens
                 logger.info(
-                    "usage: model=%s in=%d cache_read=%d (%.0f%%) cache_write=%d "
-                    "out=%d finish_reason=%s max_tokens=%d",
+                    "usage: model=%s context=%d in=%d cache_read=%d (%.0f%%) "
+                    "cache_write=%d out=%d finish_reason=%s max_tokens=%d",
                     s.model,
+                    context_tokens,
                     completion.input_tokens,
                     completion.cache_read_tokens,
                     cache_share * 100,

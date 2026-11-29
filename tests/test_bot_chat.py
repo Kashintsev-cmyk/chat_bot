@@ -271,7 +271,8 @@ async def test_chat_uses_exact_routerai_generation_usage(monkeypatch) -> None:
     llm = RecordingLLM()
     llm.completion = Completion(
         text="ответ",
-        input_tokens=327,
+        # prompt_tokens включает cached tokens: 327 uncached + 140704 cached.
+        input_tokens=141031,
         output_tokens=4050,
         cache_read_tokens=140704,
         cost=None,
@@ -300,6 +301,7 @@ async def test_chat_uses_exact_routerai_generation_usage(monkeypatch) -> None:
         return_completion=True,
     )  # type: ignore[arg-type]
 
+    assert session.last_input_tokens == 141031
     assert session.total_input_tokens == 327
     assert session.total_cache_read_tokens == 140704
     assert session.total_output_tokens == 4050

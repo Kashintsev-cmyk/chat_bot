@@ -36,6 +36,8 @@ from chat_bot.documents import (
 from chat_bot.export import render_session_markdown, session_filename
 from chat_bot.images import MAX_IMAGE_BYTES, sniff_mime, to_data_url
 from chat_bot.models import get_model
+from chat_bot.pricing import compression_budget
+from chat_bot.state import DELETE_LAST, DELETE_NOT_FOUND
 from chat_bot.web_auth import verify_telegram_login
 
 if TYPE_CHECKING:
@@ -66,10 +68,20 @@ class SessionSelectRequest(BaseModel):
 
 class SessionRenameRequest(BaseModel):
     name: str = Field(min_length=1, max_length=40)
+    session_id: str | None = Field(default=None, min_length=1, max_length=32)
+
+
+class SessionDeleteRequest(BaseModel):
+    session_id: str = Field(min_length=1, max_length=32)
 
 
 class ModelSelectRequest(BaseModel):
     model_id: str = Field(min_length=1, max_length=100)
+
+
+
+class WebSearchRequest(BaseModel):
+    enabled: bool
 
 
 class _WebUser:
@@ -202,6 +214,7 @@ def create_web_app(settings: Settings, bot_app: BotApp) -> FastAPI:
                         "title": model.title,
                         "tier": model.tier,
                         "vision": model.capabilities.vision,
+                        "web_search": model.capabilities.web_search,
                     }
                 )
         return {"models": models}
@@ -224,6 +237,26 @@ def create_web_app(settings: Settings, bot_app: BotApp) -> FastAPI:
             await bot_app.store.save(user_id, session)
         return {"id": model.id, "title": model.title}
 
+    @app.post("/api/web-search")
+    async def set_web_search(
+        payload: WebSearchRequest, request: Request
+    ) -> dict[str, bool]:
+        user_id = authenticated_user(request)
+        check_origin(request)
+        check_csrf(request)
+        await bot_app.store.ensure_loaded(user_id)
+        session = bot_app.store.get(user_id)
+        async with session.lock:
+            model = get_model(session.settings.model)
+            if model is None or not model.capabilities.web_search:
+                raise HTTPException(
+                    status_code=422,
+                    detail="Текущая модель не поддерживает поиск в интернете.",
+                )
+            session.settings.web_search = payload.enabled
+            await bot_app.store.save(user_id, session)
+        return {"enabled": session.settings.web_search}
+
     @app.get("/api/config")
     async def public_config() -> dict[str, str]:
         return {"bot_username": settings.web_bot_username}
@@ -236,11 +269,14 @@ def create_web_app(settings: Settings, bot_app: BotApp) -> FastAPI:
             return {
                 "session_name": bot_app.store.active_name(user_id),
                 "model": session.settings.model,
+                "web_search": session.settings.web_search,
                 "summary": session.compression.summary,
                 "total_input_tokens": session.total_input_tokens,
                 "total_output_tokens": session.total_output_tokens,
                 "total_cache_read_tokens": session.total_cache_read_tokens,
                 "total_cost_rub": session.total_cost_rub,
+                "last_context_tokens": session.last_input_tokens,
+                "context_budget": compression_budget(session.settings.model),
                 "messages": [
                     {"role": message.role, "content": message.content}
                     for message in session.history
@@ -307,10 +343,37 @@ def create_web_app(settings: Settings, bot_app: BotApp) -> FastAPI:
         check_csrf(request)
         await bot_app.store.ensure_loaded(user_id)
         name = payload.name.strip()
-        if not name or not bot_app.store.rename_active(user_id, name):
-            raise HTTPException(status_code=422, detail="Введите непустое имя сессии")
+        renamed = (
+            bot_app.store.rename(user_id, payload.session_id, name)
+            if payload.session_id
+            else bot_app.store.rename_active(user_id, name)
+        )
+        if not name or not renamed:
+            raise HTTPException(
+                status_code=422,
+                detail="Введите непустое имя сессии или проверьте выбранную сессию",
+            )
         await bot_app.store.save(user_id, bot_app.store.get(user_id))
-        return {"id": bot_app.store.active_id(user_id), "name": name[:40]}
+        return {"id": payload.session_id or bot_app.store.active_id(user_id), "name": name[:40]}
+
+    @app.post("/api/sessions/delete")
+    async def delete_session(
+        payload: SessionDeleteRequest, request: Request
+    ) -> dict[str, str]:
+        user_id = authenticated_user(request)
+        check_origin(request)
+        check_csrf(request)
+        await bot_app.store.ensure_loaded(user_id)
+        result = bot_app.store.delete(user_id, payload.session_id)
+        if result == DELETE_LAST:
+            raise HTTPException(
+                status_code=409,
+                detail="Нельзя удалить последнюю сессию — сначала создайте новую.",
+            )
+        if result == DELETE_NOT_FOUND:
+            raise HTTPException(status_code=404, detail="Сессия не найдена")
+        await bot_app.store.save(user_id, bot_app.store.get(user_id))
+        return {"status": "ok", "active_id": bot_app.store.active_id(user_id)}
 
     @app.get("/api/health")
     async def health() -> dict[str, str]:
@@ -376,6 +439,7 @@ def create_web_app(settings: Settings, bot_app: BotApp) -> FastAPI:
             )
             raise HTTPException(status_code=502, detail=detail)
 
+        balance_cache["expires"] = 0.0
         return {
             "text": completion.text,
             "reasoning": completion.reasoning
@@ -505,6 +569,7 @@ def create_web_app(settings: Settings, bot_app: BotApp) -> FastAPI:
                 detail="Не удалось получить ответ от модели.",
             )
 
+        balance_cache["expires"] = 0.0
         return {
             "text": completion.text,
             "reasoning": completion.reasoning
@@ -528,6 +593,31 @@ def create_web_app(settings: Settings, bot_app: BotApp) -> FastAPI:
             )
             now = datetime.now(UTC)
             body = render_session_markdown(item, active=True, exported_at=now)
+            filename = quote(session_filename(item, now))
+        return Response(
+            content=body.encode("utf-8-sig"),
+            media_type="text/markdown",
+            headers={"Content-Disposition": f"attachment; filename*=UTF-8''{filename}"},
+        )
+
+    @app.get("/api/sessions/{session_id}/export")
+    async def export_named_session(session_id: str, request: Request) -> Response:
+        user_id = authenticated_user(request)
+        await bot_app.store.ensure_loaded(user_id)
+        item = next(
+            (entry for entry in bot_app.store.list_sessions(user_id)
+             if entry.id == session_id),
+            None,
+        )
+        if item is None:
+            raise HTTPException(status_code=404, detail="Сессия не найдена")
+        async with item.session.lock:
+            now = datetime.now(UTC)
+            body = render_session_markdown(
+                item,
+                active=item.id == bot_app.store.active_id(user_id),
+                exported_at=now,
+            )
             filename = quote(session_filename(item, now))
         return Response(
             content=body.encode("utf-8-sig"),
