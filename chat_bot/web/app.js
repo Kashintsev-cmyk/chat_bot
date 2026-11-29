@@ -358,25 +358,104 @@ async function init() {
 
 const fileInput = $("#file-input");
 const selectedFile = $("#selected-file");
+const conversation = $(".conversation");
+const dropOverlay = $("#drop-overlay");
+
+const WEB_MESSAGE_MAX_LENGTH = 20_000;
+const WEB_UPLOAD_MAX_BYTES = 10_000_000;
+const WEB_UPLOAD_MAX_FILES = 10;
 
 $("#attach-button").addEventListener("click", () => fileInput.click());
 
-fileInput.addEventListener("change", () => {
-  const files = Array.from(fileInput.files || []);
+function setSelectedFiles(files) {
+  const transfer = new DataTransfer();
+  for (const file of files) transfer.items.add(file);
+  fileInput.files = transfer.files;
+
   selectedFile.textContent = files.length
     ? `Прикреплено файлов: ${files.length} · ${files.map((file) => file.name).join(", ")}`
     : "";
   selectedFile.classList.toggle("hidden", !files.length);
+}
+
+fileInput.addEventListener("change", () => {
+  setSelectedFiles(Array.from(fileInput.files || []));
+});
+
+let dragDepth = 0;
+
+function hasDraggedFiles(event) {
+  return Array.from(event.dataTransfer?.types || []).includes("Files");
+}
+
+conversation.addEventListener("dragenter", (event) => {
+  if (!hasDraggedFiles(event)) return;
+  event.preventDefault();
+  dragDepth += 1;
+  dropOverlay.classList.remove("hidden");
+});
+
+conversation.addEventListener("dragover", (event) => {
+  if (!hasDraggedFiles(event)) return;
+  event.preventDefault();
+  event.dataTransfer.dropEffect = "copy";
+});
+
+conversation.addEventListener("dragleave", (event) => {
+  if (!hasDraggedFiles(event)) return;
+  event.preventDefault();
+  dragDepth = Math.max(0, dragDepth - 1);
+  if (!dragDepth) dropOverlay.classList.add("hidden");
+});
+
+conversation.addEventListener("drop", (event) => {
+  if (!hasDraggedFiles(event)) return;
+  event.preventDefault();
+  dragDepth = 0;
+  dropOverlay.classList.add("hidden");
+
+  const droppedFiles = Array.from(event.dataTransfer.files || []);
+  const files = [...Array.from(fileInput.files || []), ...droppedFiles];
+  if (files.length > WEB_UPLOAD_MAX_FILES) {
+    $("#status").textContent = "Можно отправить не более 10 файлов за раз.";
+    return;
+  }
+  if (files.reduce((total, file) => total + file.size, 0) > WEB_UPLOAD_MAX_BYTES) {
+    $("#status").textContent = "Общий размер файлов не должен превышать 10 МБ.";
+    return;
+  }
+
+  setSelectedFiles(files);
+  $("#status").textContent = "";
 });
 
 $("#chat-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const text = input.value.trim();
-  const files = Array.from(fileInput.files || []);
+  let files = Array.from(fileInput.files || []);
   if ((!text && !files.length) || sendButton.disabled) return;
 
-  const attachmentLabel = files.map((file) => `📎 ${file.name}`).join(", ");
-  addMessage("user", [text, attachmentLabel].filter(Boolean).join("\\n"));
+  let messageText = text;
+  if (text.length > WEB_MESSAGE_MAX_LENGTH) {
+    files.push(new File(
+      [text],
+      "длинное-сообщение.txt",
+      { type: "text/plain;charset=utf-8" },
+    ));
+    messageText = "Выполни запрос, содержащийся в приложенном текстовом файле.";
+  }
+
+  if (files.length > WEB_UPLOAD_MAX_FILES) {
+    $("#status").textContent = "Можно отправить не более 10 файлов за раз.";
+    return;
+  }
+  if (files.reduce((total, file) => total + file.size, 0) > WEB_UPLOAD_MAX_BYTES) {
+    $("#status").textContent = "Общий размер файлов не должен превышать 10 МБ.";
+    return;
+  }
+
+  const attachmentLabel = files.map((file) => `📎 ${file.name}`).join("\n");
+  addMessage("user", [messageText, attachmentLabel].filter(Boolean).join("\n"));
   input.value = "";
   resizeComposerInput();
   sendButton.disabled = true;
@@ -387,15 +466,13 @@ $("#chat-form").addEventListener("submit", async (event) => {
     if (files.length) {
       const form = new FormData();
       for (const file of files) form.append("files", file);
-      form.append("message_text", text);
+      form.append("message_text", messageText);
       result = await api("/api/chat/upload", { method: "POST", body: form });
-      fileInput.value = "";
-      selectedFile.textContent = "";
-      selectedFile.classList.add("hidden");
+      setSelectedFiles([]);
     } else {
       result = await api("/api/chat", {
         method: "POST",
-        body: JSON.stringify({ message: text }),
+        body: JSON.stringify({ message: messageText }),
       });
     }
 

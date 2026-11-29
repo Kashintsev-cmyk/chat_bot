@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#10131a">
   <title>Чат без забот</title>
-  <link rel="stylesheet" href="/style.css?v=sidebar-search-layout-v1">
+  <link rel="stylesheet" href="/style.css?v=drag-drop-v1">
 </head>
 <body>
   <main class="app">
@@ -84,11 +84,14 @@
           </div>
           <div id="summary" class="summary hidden"></div>
           <div id="messages" class="messages" aria-live="polite"></div>
+          <div id="drop-overlay" class="drop-overlay hidden" aria-hidden="true">
+            <span>Перетащите файлы сюда</span>
+          </div>
           <div id="status" class="status" aria-live="polite"></div>
           <form id="chat-form" class="composer">
             <input id="file-input" type="file" hidden multiple
               accept="image/png,image/jpeg,image/webp,image/gif,.pdf,.txt,.md,.markdown">
-            <textarea id="message-input" rows="1" maxlength="20000"
+            <textarea id="message-input" rows="1"
               placeholder="Напишите сообщение…" aria-label="Ваше сообщение"></textarea>
             <div class="composer-toolbar">
               <label class="model-picker">
@@ -121,6 +124,6 @@
       </div>
     </section>
   </main>
-  <script src="/app.js" defer></script>
+  <script src="/app.js?v=drag-drop-v1" defer></script>
 </body>
 </html>

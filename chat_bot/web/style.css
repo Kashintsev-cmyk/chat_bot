@@ -2127,3 +2127,26 @@ button { color: inherit; }
 .sessions-sidebar.open #chat-search-close {
   display: none !important;
 }
+
+
+/* Drag-and-drop file attachment overlay */
+.conversation { position: relative; }
+.drop-overlay {
+  position: absolute;
+  z-index: 10;
+  inset: 12px;
+  display: grid;
+  place-items: center;
+  border: 2px dashed #b9a8ff;
+  border-radius: 20px;
+  color: #f1edff;
+  background: rgb(25 25 25 / 88%);
+  pointer-events: none;
+}
+.drop-overlay span {
+  padding: 14px 20px;
+  border-radius: 12px;
+  background: #383344;
+  font-size: 18px;
+  font-weight: 600;
+}
