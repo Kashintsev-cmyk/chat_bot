@@ -247,7 +247,7 @@ async function loadSessions() {
   const list = $("#session-list");
   list.replaceChildren();
 
-  for (const session of data.sessions || []) {
+  for (const session of [...(data.sessions || [])].reverse()) {
     const row = document.createElement("div");
     row.className = `session-row${session.active ? " active" : ""}`;
     row.dataset.sessionId = session.id;
