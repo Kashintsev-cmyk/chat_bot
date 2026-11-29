@@ -79,7 +79,6 @@ class ModelSelectRequest(BaseModel):
     model_id: str = Field(min_length=1, max_length=100)
 
 
-
 class WebSearchRequest(BaseModel):
     enabled: bool
 
@@ -354,7 +353,10 @@ def create_web_app(settings: Settings, bot_app: BotApp) -> FastAPI:
                 detail="Введите непустое имя сессии или проверьте выбранную сессию",
             )
         await bot_app.store.save(user_id, bot_app.store.get(user_id))
-        return {"id": payload.session_id or bot_app.store.active_id(user_id), "name": name[:40]}
+        return {
+            "id": payload.session_id or bot_app.store.active_id(user_id),
+            "name": name[:40],
+        }
 
     @app.post("/api/sessions/delete")
     async def delete_session(
@@ -605,8 +607,11 @@ def create_web_app(settings: Settings, bot_app: BotApp) -> FastAPI:
         user_id = authenticated_user(request)
         await bot_app.store.ensure_loaded(user_id)
         item = next(
-            (entry for entry in bot_app.store.list_sessions(user_id)
-             if entry.id == session_id),
+            (
+                entry
+                for entry in bot_app.store.list_sessions(user_id)
+                if entry.id == session_id
+            ),
             None,
         )
         if item is None:
