@@ -77,4 +77,4 @@ exclude_lines = [
 ]
 
 [tool.setuptools.package-data]
-chat_bot = ["web/*.html", "web/*.css", "web/*.js"]
+chat_bot = ["web/*.html", "web/*.css", "web/*.js", "web/*.webmanifest", "web/icons/*.png"]

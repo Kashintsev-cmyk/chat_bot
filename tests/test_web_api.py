@@ -149,8 +149,24 @@ def test_web_assets_are_served() -> None:
 
     assert client.get("/").status_code == 200
     assert "Чат без забот" in client.get("/").text
-    assert client.get("/style.css").status_code == 200
+    stylesheet = client.get("/style.css")
+    assert stylesheet.status_code == 200
+    assert "(display-mode: standalone)" in stylesheet.text
+    assert "padding-bottom: 0;" in stylesheet.text
+    assert "height: calc(100dvh + 20px);" not in stylesheet.text
     assert client.get("/app.js").status_code == 200
+
+    manifest = client.get("/manifest.webmanifest")
+    assert manifest.status_code == 200
+    assert manifest.headers["content-type"].startswith("application/manifest+json")
+    assert manifest.headers["cache-control"] == "no-cache"
+    assert manifest.json()["display"] == "standalone"
+
+    icon = client.get("/icons/apple-touch-icon-180.png")
+    assert icon.status_code == 200
+    assert icon.headers["content-type"] == "image/png"
+    assert icon.content.startswith(b"\x89PNG\r\n\x1a\n")
+    assert client.get("/icons/not-an-icon.png").status_code == 404
 
 
 def test_chat_reply_is_available_in_reloaded_history() -> None:

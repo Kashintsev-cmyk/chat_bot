@@ -1392,8 +1392,8 @@ button { color: inherit; }
     align-items: center;
     justify-content: space-between;
     width: 100%;
-    min-height: 48px;
-    padding: 0 4px;
+    min-height: calc(48px + env(safe-area-inset-top));
+    padding: env(safe-area-inset-top) 4px 0;
   }
 
   .mobile-brand {
@@ -2149,4 +2149,12 @@ button { color: inherit; }
   background: #383344;
   font-size: 18px;
   font-weight: 600;
+}
+
+
+/* Keep standalone content inside the viewport so the context row stays visible. */
+@media (max-width: 650px) and (display-mode: standalone) {
+  .session-stats {
+    padding-bottom: 0;
+  }
 }

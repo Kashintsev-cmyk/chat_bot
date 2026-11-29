@@ -128,6 +128,27 @@ def create_web_app(settings: Settings, bot_app: BotApp) -> FastAPI:
             media_type="application/javascript",
         )
 
+    @app.get("/manifest.webmanifest", include_in_schema=False)
+    async def web_manifest() -> FileResponse:
+        return FileResponse(
+            web_dir / "manifest.webmanifest",
+            media_type="application/manifest+json",
+            headers={"Cache-Control": "no-cache"},
+        )
+
+    @app.get("/icons/{icon_name}", include_in_schema=False)
+    async def web_icon(icon_name: str) -> FileResponse:
+        icon_files = {
+            "icon-192.png": "icon-192.png",
+            "icon-512.png": "icon-512.png",
+            "icon-maskable-512.png": "icon-maskable-512.png",
+            "apple-touch-icon-180.png": "apple-touch-icon-180.png",
+        }
+        filename = icon_files.get(icon_name)
+        if filename is None:
+            raise HTTPException(status_code=404, detail="Иконка не найдена")
+        return FileResponse(web_dir / "icons" / filename, media_type="image/png")
+
     serializer = URLSafeTimedSerializer(
         settings.web_session_secret,
         salt="chat-bot-web-session-v1",
