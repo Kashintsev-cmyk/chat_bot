@@ -166,15 +166,17 @@ def create_web_app(settings: Settings, bot_app: BotApp) -> FastAPI:
     @app.get("/icons/{icon_name}", include_in_schema=False)
     async def web_icon(icon_name: str) -> FileResponse:
         icon_files = {
-            "icon-192.png": "icon-192.png",
-            "icon-512.png": "icon-512.png",
-            "icon-maskable-512.png": "icon-maskable-512.png",
-            "apple-touch-icon-180.png": "apple-touch-icon-180.png",
+            "brand-star.svg": ("brand-star.svg", "image/svg+xml"),
+            "icon-192.png": ("icon-192.png", "image/png"),
+            "icon-512.png": ("icon-512.png", "image/png"),
+            "icon-maskable-512.png": ("icon-maskable-512.png", "image/png"),
+            "apple-touch-icon-180.png": ("apple-touch-icon-180.png", "image/png"),
         }
-        filename = icon_files.get(icon_name)
-        if filename is None:
+        icon = icon_files.get(icon_name)
+        if icon is None:
             raise HTTPException(status_code=404, detail="Иконка не найдена")
-        return FileResponse(web_dir / "icons" / filename, media_type="image/png")
+        filename, media_type = icon
+        return FileResponse(web_dir / "icons" / filename, media_type=media_type)
 
     serializer = URLSafeTimedSerializer(
         settings.web_session_secret,

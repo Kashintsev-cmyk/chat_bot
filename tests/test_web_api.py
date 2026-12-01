@@ -164,10 +164,10 @@ def test_web_assets_are_served() -> None:
     assert javascript.headers["cache-control"] == "no-cache"
     assert 'href="/vendor/prism-vsc-dark-plus.min.css"' in index.text
     assert (
-        '<link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png">'
+        '<link rel="icon" type="image/svg+xml" href="/icons/brand-star.svg">'
         in index.text
     )
-    assert 'src="/icons/icon-192.png"' in index.text
+    assert 'src="/icons/brand-star.svg"' in index.text
     prism_script = '<script src="/vendor/prism.min.js" data-manual defer></script>'
     app_script = '<script src="/app.js?v=message-time-md-v1" defer></script>'
     assert prism_script in index.text
@@ -192,6 +192,11 @@ def test_web_assets_are_served() -> None:
     assert manifest.headers["content-type"].startswith("application/manifest+json")
     assert manifest.headers["cache-control"] == "no-cache"
     assert manifest.json()["display"] == "standalone"
+
+    star_icon = client.get("/icons/brand-star.svg")
+    assert star_icon.status_code == 200
+    assert star_icon.headers["content-type"] == "image/svg+xml"
+    assert b"<svg" in star_icon.content
 
     icon = client.get("/icons/apple-touch-icon-180.png")
     assert icon.status_code == 200

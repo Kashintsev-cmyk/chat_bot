@@ -52,8 +52,6 @@ button { color: inherit; }
 
 .brand-mark, .welcome-mark {
   display: block;
-  object-fit: cover;
-  border-radius: 12px;
 }
 
 .brand-mark { width: 32px; height: 32px; }
@@ -81,7 +79,7 @@ button { color: inherit; }
 .welcome-mark {
   width: 62px;
   height: 62px;
-  border-radius: 20px;
+  border-radius: 0;
   margin-bottom: 24px;
 }
 
