@@ -10,14 +10,15 @@
   <meta name="mobile-web-app-capable" content="yes">
   <title>Чат без забот</title>
   <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png">
   <link rel="apple-touch-icon" href="/icons/apple-touch-icon-180.png">
   <link rel="stylesheet" href="/vendor/prism-vsc-dark-plus.min.css">
-  <link rel="stylesheet" href="/style.css?v=mobile-spacing-v6">
+  <link rel="stylesheet" href="/style.css?v=branding-v7">
 </head>
 <body>
   <main class="app">
     <section id="login-view" class="login-view hidden">
-      <div class="welcome-mark">✦</div>
+      <img class="welcome-mark" src="/icons/icon-192.png" alt="">
       <h1>Ваш AI-чат<br>без лишних забот</h1>
       <p>Войдите через Telegram, чтобы продолжить диалог.</p>
       <div id="telegram-login"></div>
@@ -31,7 +32,8 @@
           <div class="sidebar-top">
             <div class="sidebar-brand-info">
               <a class="brand" href="/" aria-label="Чат без забот">
-                <span class="brand-mark">✦</span><span class="brand-name">Чат без забот</span>
+                <img class="brand-mark" src="/icons/icon-192.png" alt="">
+                <span class="brand-name">Чат без забот</span>
               </a>
               <div class="sidebar-balance">
                 <span>Баланс RouterAI</span>
@@ -63,7 +65,9 @@
         <section class="conversation">
           <div class="chat-heading">
             <div class="mobile-topbar">
-              <a class="mobile-brand" href="/" aria-label="Чат без забот">✦</a>
+              <a class="mobile-brand" href="/" aria-label="Чат без забот">
+                <img src="/icons/icon-192.png" alt="">
+              </a>
               <div class="mobile-topbar-actions">
                 <button id="mobile-menu-toggle" class="mobile-action" type="button"
                   aria-label="Открыть меню сессий">☰</button>

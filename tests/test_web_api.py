@@ -163,6 +163,11 @@ def test_web_assets_are_served() -> None:
     assert javascript.status_code == 200
     assert javascript.headers["cache-control"] == "no-cache"
     assert 'href="/vendor/prism-vsc-dark-plus.min.css"' in index.text
+    assert (
+        '<link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png">'
+        in index.text
+    )
+    assert 'src="/icons/icon-192.png"' in index.text
     prism_script = '<script src="/vendor/prism.min.js" data-manual defer></script>'
     app_script = '<script src="/app.js?v=message-time-md-v1" defer></script>'
     assert prism_script in index.text

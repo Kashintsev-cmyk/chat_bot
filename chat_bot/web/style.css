@@ -51,14 +51,12 @@ button { color: inherit; }
 }
 
 .brand-mark, .welcome-mark {
-  display: grid;
-  place-items: center;
-  color: #161321;
-  background: var(--accent);
+  display: block;
+  object-fit: cover;
   border-radius: 12px;
 }
 
-.brand-mark { width: 32px; height: 32px; font-size: 20px; }
+.brand-mark { width: 32px; height: 32px; }
 
 .quiet-button {
   border: 1px solid var(--line);
@@ -83,7 +81,6 @@ button { color: inherit; }
 .welcome-mark {
   width: 62px;
   height: 62px;
-  font-size: 34px;
   border-radius: 20px;
   margin-bottom: 24px;
 }
@@ -534,7 +531,7 @@ button { color: inherit; }
 }
 .app { width: 100%; max-width: none; padding: 0; background: #212121; }
 .topbar { height: 56px; flex-basis: 56px; padding: 0 22px; border: 0; }
-.brand-mark { width: auto; height: auto; color: #a99aff; background: transparent; font-size: 23px; }
+.brand-mark { width: 32px; height: 32px; }
 
 .workspace {
   grid-template-columns: 260px minmax(0, 1fr);
@@ -820,7 +817,7 @@ button { color: inherit; }
 }
 
 .sidebar-top .brand { min-width: 0; gap: 9px; }
-.sidebar-top .brand-mark { flex: 0 0 28px; font-size: 23px; }
+.sidebar-top .brand-mark { flex: 0 0 28px; width: 28px; height: 28px; }
 
 .brand-name {
   overflow: hidden;
@@ -1419,11 +1416,10 @@ button { color: inherit; }
     padding: env(safe-area-inset-top) 4px 0;
   }
 
-  .mobile-brand {
-    color: #b9a8ff;
-    text-decoration: none;
-    font-size: 25px;
-    line-height: 1;
+  .mobile-brand img {
+    display: block;
+    width: 28px;
+    height: 28px;
   }
 
   .mobile-topbar-actions {
