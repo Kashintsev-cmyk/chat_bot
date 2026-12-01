@@ -46,6 +46,111 @@ function showLogin(error = "") {
   }
 }
 
+// Inline-разметка: `код`, [текст](https://...), **жирный**, *курсив*.
+// Курсив только звёздочками: подчёркивания не трогаем (snake_case, __init__).
+const INLINE_MARKDOWN =
+  /`([^`\n]+)`|\[([^\]\n]+)\]\((https?:\/\/[^)\s]+)\)|\*\*(?!\s)(.+?)(?<!\s)\*\*|(?<![*\w])\*(?!\s|\*)([^*\n]+?)(?<!\s)\*(?![*\w])/g;
+
+function appendInlineMarkdown(container, text) {
+  let lastIndex = 0;
+  for (const match of text.matchAll(INLINE_MARKDOWN)) {
+    if (match.index > lastIndex) {
+      container.append(document.createTextNode(text.slice(lastIndex, match.index)));
+    }
+    if (match[1] !== undefined) {
+      const code = document.createElement("code");
+      code.textContent = match[1];
+      container.append(code);
+    } else if (match[2] !== undefined) {
+      const link = document.createElement("a");
+      link.href = match[3];
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      link.textContent = match[2];
+      container.append(link);
+    } else if (match[4] !== undefined) {
+      const strong = document.createElement("strong");
+      appendInlineMarkdown(strong, match[4]);
+      container.append(strong);
+    } else if (match[5] !== undefined) {
+      const em = document.createElement("em");
+      appendInlineMarkdown(em, match[5]);
+      container.append(em);
+    }
+    lastIndex = match.index + match[0].length;
+  }
+  if (lastIndex < text.length) {
+    container.append(document.createTextNode(text.slice(lastIndex)));
+  }
+}
+
+const MD_HEADING = /^\s{0,3}#{1,6}\s+(.*?)\s*#*\s*$/;
+const MD_BULLET = /^\s{0,3}[-*+]\s+(.*)$/;
+const MD_QUOTE = /^\s{0,3}>\s?(.*)$/;
+
+// Блочная разметка: заголовки, списки, цитаты и абзацы. Строится только DOM.
+function renderMarkdownText(container, text) {
+  const lines = text.split("\n");
+  let paragraph = null;
+  let list = null;
+  let quote = null;
+
+  const closeBlocks = () => {
+    paragraph = null;
+    list = null;
+    quote = null;
+  };
+
+  for (const line of lines) {
+    const heading = line.match(MD_HEADING);
+    const bullet = line.match(MD_BULLET);
+    const quoteLine = line.match(MD_QUOTE);
+
+    if (heading) {
+      closeBlocks();
+      const title = document.createElement("div");
+      title.className = "md-heading";
+      appendInlineMarkdown(title, heading[1]);
+      container.append(title);
+    } else if (bullet) {
+      paragraph = null;
+      quote = null;
+      if (!list) {
+        list = document.createElement("ul");
+        list.className = "md-list";
+        container.append(list);
+      }
+      const item = document.createElement("li");
+      appendInlineMarkdown(item, bullet[1]);
+      list.append(item);
+    } else if (quoteLine) {
+      paragraph = null;
+      list = null;
+      if (!quote) {
+        quote = document.createElement("blockquote");
+        quote.className = "md-quote";
+        container.append(quote);
+      } else {
+        quote.append(document.createElement("br"));
+      }
+      appendInlineMarkdown(quote, quoteLine[1]);
+    } else if (line.trim() === "") {
+      closeBlocks();
+    } else {
+      list = null;
+      quote = null;
+      if (!paragraph) {
+        paragraph = document.createElement("p");
+        paragraph.className = "md-p";
+        container.append(paragraph);
+      } else {
+        paragraph.append(document.createElement("br"));
+      }
+      appendInlineMarkdown(paragraph, line);
+    }
+  }
+}
+
 function renderAssistantText(container, text) {
   const codeFence = /```([^\n`]*)\r?\n([\s\S]*?)```/g;
   let lastIndex = 0;
@@ -53,7 +158,7 @@ function renderAssistantText(container, text) {
 
   while ((match = codeFence.exec(text)) !== null) {
     if (match.index > lastIndex) {
-      container.append(document.createTextNode(text.slice(lastIndex, match.index)));
+      renderMarkdownText(container, text.slice(lastIndex, match.index));
     }
 
     const panel = document.createElement("section");
@@ -91,17 +196,37 @@ function renderAssistantText(container, text) {
   }
 
   if (lastIndex < text.length) {
-    container.append(document.createTextNode(text.slice(lastIndex)));
+    renderMarkdownText(container, text.slice(lastIndex));
   }
 }
 
-function addMessage(role, text) {
+function formatMessageTime(createdAt) {
+  if (!createdAt) return "";
+  const date = new Date(createdAt);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleString("ru-RU", {
+    day: "2-digit",
+    month: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+function addMessage(role, text, createdAt = null) {
   const item = document.createElement("article");
   item.className = `message ${role}`;
 
   const label = document.createElement("div");
   label.className = "message-label";
   label.textContent = role === "user" ? "Вы" : "Ассистент";
+  const timeText = formatMessageTime(createdAt);
+  if (timeText) {
+    const time = document.createElement("time");
+    time.dateTime = new Date(createdAt).toISOString();
+    time.className = "message-time";
+    time.textContent = timeText;
+    label.append(" · ", time);
+  }
 
   const content = document.createElement("div");
   content.className = "message-content";
@@ -113,7 +238,14 @@ function addMessage(role, text) {
 
   item.append(label, content);
   messageList.append(item);
-  messageList.scrollTop = messageList.scrollHeight;
+  return item;
+}
+
+// Прокрутка ленты: ответ ассистента открываем с его начала, а не с низа.
+function scrollMessageToTop(item) {
+  const offset =
+    item.getBoundingClientRect().top - messageList.getBoundingClientRect().top;
+  messageList.scrollTop += offset - 8;
 }
 
 let chatSearchMatches = [];
@@ -221,8 +353,9 @@ async function loadHistory() {
   }
 
   for (const message of data.messages || []) {
-    addMessage(message.role, message.content);
+    addMessage(message.role, message.content, message.created_at);
   }
+  messageList.scrollTop = messageList.scrollHeight;
 }
 
 async function loadModels(selectedModel) {
@@ -455,7 +588,12 @@ $("#chat-form").addEventListener("submit", async (event) => {
   }
 
   const attachmentLabel = files.map((file) => `📎 ${file.name}`).join("\n");
-  addMessage("user", [messageText, attachmentLabel].filter(Boolean).join("\n"));
+  addMessage(
+    "user",
+    [messageText, attachmentLabel].filter(Boolean).join("\n"),
+    new Date().toISOString(),
+  );
+  messageList.scrollTop = messageList.scrollHeight;
   input.value = "";
   resizeComposerInput();
   sendButton.disabled = true;
@@ -476,7 +614,12 @@ $("#chat-form").addEventListener("submit", async (event) => {
       });
     }
 
-    addMessage("assistant", result.text);
+    const answerItem = addMessage(
+      "assistant",
+      result.text,
+      new Date().toISOString(),
+    );
+    scrollMessageToTop(answerItem);
     const history = await api("/api/history");
     $("#input-tokens").textContent = Number(history.total_input_tokens || 0).toLocaleString("ru-RU");
     $("#cached-tokens").textContent = Number(history.total_cache_read_tokens || 0).toLocaleString("ru-RU");

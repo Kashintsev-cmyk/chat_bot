@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+from typing import Any
 
 import pytest
 
@@ -59,7 +60,7 @@ def test_invalid_user_id_is_rejected() -> None:
 
 
 def test_non_scalar_data_is_rejected() -> None:
-    data = _signed_data(id=12345, auth_date=1_700_000_000)
+    data: dict[str, Any] = _signed_data(id=12345, auth_date=1_700_000_000)
     data["extra"] = {"unexpected": "value"}
     assert verify_telegram_login(data, BOT_TOKEN, now=1_700_000_100) is None
 

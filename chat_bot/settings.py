@@ -17,7 +17,7 @@ class UserSettings:
     system: str = ""
     reasoning_effort: str = "low"
     verbosity: str = "medium"
-    max_tokens: int = 4096
+    max_tokens: int = 8192
     compression_on: bool = True
     keep_recent: int = 6
     # Встроенный web search RouterAI. Действует только для моделей с

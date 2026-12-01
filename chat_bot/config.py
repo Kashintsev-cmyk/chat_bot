@@ -72,7 +72,7 @@ class Settings:
     default_model: str = DEFAULT_MODEL
     summary_model: str = DEFAULT_SUMMARY_MODEL
     # Значения по умолчанию для новой сессии (пользователь меняет их в /settings).
-    default_max_tokens: int = 4096
+    default_max_tokens: int = 8192
     default_compression_on: bool = True
     default_keep_recent: int = 6
     # Встроенный web search RouterAI: `plugins=[{"id": "web", ...}]` в
@@ -113,7 +113,7 @@ class Settings:
         if missing:
             raise ValueError("Не заданы переменные окружения: " + ", ".join(missing))
 
-        max_tokens = _parse_int(source.get("MAX_TOKENS", "4096"), "MAX_TOKENS")
+        max_tokens = _parse_int(source.get("MAX_TOKENS", "8192"), "MAX_TOKENS")
         if max_tokens < 1:
             raise ValueError("MAX_TOKENS должен быть >= 1")
 

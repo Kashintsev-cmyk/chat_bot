@@ -298,7 +298,11 @@ def create_web_app(settings: Settings, bot_app: BotApp) -> FastAPI:
                 "last_context_tokens": session.last_input_tokens,
                 "context_budget": compression_budget(session.settings.model),
                 "messages": [
-                    {"role": message.role, "content": message.content}
+                    {
+                        "role": message.role,
+                        "content": message.content,
+                        "created_at": message.created_at,
+                    }
                     for message in session.history
                 ],
             }

@@ -214,7 +214,7 @@ def dump(
         "total_cache_read_tokens": total_cache_read_tokens,
         "total_cost_rub": total_cost_rub,
         "history": [
-            {"role": m.role, "content": m.content}
+            {"role": m.role, "content": m.content, "created_at": m.created_at}
             for m in history
             if m.content or m.images
         ],
@@ -232,7 +232,14 @@ def _restore_history(raw: list[Any]) -> list[Message]:
         content = item.get("content")
         if role not in ("user", "assistant") or not isinstance(content, str):
             continue
-        restored.append(Message(role=role, content=content))
+        created_at = item.get("created_at")
+        restored.append(
+            Message(
+                role=role,
+                content=content,
+                created_at=created_at if isinstance(created_at, str) else None,
+            )
+        )
     return restored
 
 

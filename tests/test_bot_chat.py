@@ -295,11 +295,11 @@ async def test_chat_uses_exact_routerai_generation_usage(monkeypatch) -> None:
     monkeypatch.setattr("chat_bot.bot.fetch_generation", fake_fetch)
 
     await app._chat(
-        FakeMessage(),
+        FakeMessage(),  # type: ignore[arg-type]
         session,
         "вопрос",
         return_completion=True,
-    )  # type: ignore[arg-type]
+    )
 
     assert session.last_input_tokens == 141031
     assert session.total_input_tokens == 327
@@ -336,11 +336,11 @@ async def test_chat_falls_back_if_routerai_session_id_mismatches(monkeypatch) ->
     )
 
     await app._chat(
-        FakeMessage(),
+        FakeMessage(),  # type: ignore[arg-type]
         session,
         "вопрос",
         return_completion=True,
-    )  # type: ignore[arg-type]
+    )
 
     assert session.total_input_tokens == 100
     assert session.total_cache_read_tokens == 30

@@ -79,7 +79,7 @@ def test_settings_copy_not_shared_with_defaults() -> None:
     defaults = _defaults(MODEL_IDS[0])
     store = SessionStore(defaults=defaults, max_history=10)
     store.get(1).settings.max_tokens = 1024
-    assert defaults.max_tokens == 4096
+    assert defaults.max_tokens == 8192
 
 
 def test_add_respects_max_history() -> None:

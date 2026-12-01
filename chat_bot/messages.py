@@ -21,6 +21,8 @@ class Message:
     images: list[str] = field(default_factory=list)
     # RouterAI file content parts нужны только для текущего запроса и не сохраняются.
     file_parts: list[dict[str, Any]] = field(default_factory=list)
+    # Время создания, UTC, ISO 8601. None — сообщение из старых записей.
+    created_at: str | None = None
 
     @property
     def has_images(self) -> bool:
@@ -44,4 +46,4 @@ class Message:
             return self
         note = f"[приложено изображений: {len(self.images)}]"
         text = f"{self.content}\n{note}".strip() if self.content else note
-        return Message(role=self.role, content=text)
+        return Message(role=self.role, content=text, created_at=self.created_at)

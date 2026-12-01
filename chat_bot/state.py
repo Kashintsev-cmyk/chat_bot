@@ -6,6 +6,7 @@ import asyncio
 import logging
 import secrets
 from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
 
 from chat_bot.compression import CompressionState
 from chat_bot.messages import MAX_FILE_MESSAGES, MAX_IMAGE_MESSAGES, Message, Role
@@ -80,6 +81,7 @@ class Session:
                 content=content,
                 images=images or [],
                 file_parts=file_parts or [],
+                created_at=datetime.now(UTC).isoformat(timespec="seconds"),
             )
         )
         self.history = trim(self.history, max_history)
