@@ -148,13 +148,39 @@ def test_web_assets_are_served() -> None:
     client = _client()
 
     assert client.get("/").status_code == 200
-    assert "Чат без забот" in client.get("/").text
+    index = client.get("/")
+    assert "Чат без забот" in index.text
+    assert index.headers["cache-control"] == "no-cache"
     stylesheet = client.get("/style.css")
     assert stylesheet.status_code == 200
+    assert stylesheet.headers["cache-control"] == "no-cache"
+    assert ".message.assistant :not(pre) > code" in stylesheet.text
+    assert ".message.assistant pre code" in stylesheet.text
     assert "(display-mode: standalone)" in stylesheet.text
     assert "padding-bottom: 0;" in stylesheet.text
     assert "height: calc(100dvh + 20px);" not in stylesheet.text
-    assert client.get("/app.js").status_code == 200
+    javascript = client.get("/app.js")
+    assert javascript.status_code == 200
+    assert javascript.headers["cache-control"] == "no-cache"
+    assert 'href="/vendor/prism-vsc-dark-plus.min.css"' in index.text
+    prism_script = '<script src="/vendor/prism.min.js" data-manual defer></script>'
+    app_script = '<script src="/app.js?v=message-time-md-v1" defer></script>'
+    assert prism_script in index.text
+    assert app_script in index.text
+    assert index.text.index(prism_script) < index.text.index(app_script)
+
+    prism_js = client.get("/vendor/prism.min.js")
+    assert prism_js.status_code == 200
+    assert prism_js.headers["content-type"].startswith("application/javascript")
+    assert prism_js.headers["cache-control"] == "no-cache"
+    assert "highlightElement" in prism_js.text
+
+    prism_theme = client.get("/vendor/prism-vsc-dark-plus.min.css")
+    assert prism_theme.status_code == 200
+    assert prism_theme.headers["content-type"].startswith("text/css")
+    assert prism_theme.headers["cache-control"] == "no-cache"
+    assert ".token.keyword" in prism_theme.text
+    assert client.get("/vendor/not-allowlisted.js").status_code == 404
 
     manifest = client.get("/manifest.webmanifest")
     assert manifest.status_code == 200

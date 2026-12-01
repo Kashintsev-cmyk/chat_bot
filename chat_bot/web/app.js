@@ -10,6 +10,15 @@ const sendButton = $("#send-button");
 let csrfToken = "";
 let webSearchEnabled = false;
 const modelWebSearch = new Map();
+const PRISM_LANGUAGES = new Map([
+  ["python", "python"], ["py", "python"],
+  ["bash", "bash"], ["sh", "bash"], ["shell", "bash"],
+  ["javascript", "javascript"], ["js", "javascript"],
+  ["json", "json"], ["webmanifest", "json"],
+  ["sql", "sql"], ["yaml", "yaml"], ["yml", "yaml"],
+  ["toml", "toml"], ["html", "markup"], ["xml", "markup"],
+  ["svg", "markup"], ["css", "css"], ["diff", "diff"], ["patch", "diff"],
+]);
 
 function updateWebSearchButton() {
   const button = $("#web-search-toggle");
@@ -187,11 +196,19 @@ function renderAssistantText(container, text) {
 
     const pre = document.createElement("pre");
     const code = document.createElement("code");
+    const languageName = match[1].trim().toLowerCase().split(/\s+/, 1)[0];
+    const prismLanguage = PRISM_LANGUAGES.get(languageName);
+    if (prismLanguage) {
+      code.classList.add(`language-${prismLanguage}`);
+    }
     code.textContent = match[2];
     pre.append(code);
     toolbar.append(language, copy);
     panel.append(toolbar, pre);
     container.append(panel);
+    if (prismLanguage && window.Prism) {
+      window.Prism.highlightElement(code);
+    }
     lastIndex = codeFence.lastIndex;
   }
 

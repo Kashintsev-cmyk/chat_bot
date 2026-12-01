@@ -115,17 +115,44 @@ def create_web_app(settings: Settings, bot_app: BotApp) -> FastAPI:
 
     @app.get("/", include_in_schema=False)
     async def index() -> FileResponse:
-        return FileResponse(web_dir / "index.html")
+        return FileResponse(
+            web_dir / "index.html",
+            headers={"Cache-Control": "no-cache"},
+        )
 
     @app.get("/style.css", include_in_schema=False)
     async def stylesheet() -> FileResponse:
-        return FileResponse(web_dir / "style.css", media_type="text/css")
+        return FileResponse(
+            web_dir / "style.css",
+            media_type="text/css",
+            headers={"Cache-Control": "no-cache"},
+        )
 
     @app.get("/app.js", include_in_schema=False)
     async def javascript() -> FileResponse:
         return FileResponse(
             web_dir / "app.js",
             media_type="application/javascript",
+            headers={"Cache-Control": "no-cache"},
+        )
+
+    @app.get("/vendor/{asset_name}", include_in_schema=False)
+    async def vendor_asset(asset_name: str) -> FileResponse:
+        vendor_assets = {
+            "prism.min.js": ("prism.min.js", "application/javascript"),
+            "prism-vsc-dark-plus.min.css": (
+                "prism-vsc-dark-plus.min.css",
+                "text/css",
+            ),
+        }
+        asset = vendor_assets.get(asset_name)
+        if asset is None:
+            raise HTTPException(status_code=404, detail="Файл не найден")
+        filename, media_type = asset
+        return FileResponse(
+            web_dir / "vendor" / filename,
+            media_type=media_type,
+            headers={"Cache-Control": "no-cache"},
         )
 
     @app.get("/manifest.webmanifest", include_in_schema=False)
