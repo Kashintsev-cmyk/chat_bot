@@ -511,7 +511,7 @@ const selectedFile = $("#selected-file");
 const conversation = $(".conversation");
 const dropOverlay = $("#drop-overlay");
 
-const WEB_MESSAGE_MAX_LENGTH = 20_000;
+const WEB_MESSAGE_MAX_LENGTH = 8_192;
 const WEB_UPLOAD_MAX_BYTES = 10_000_000;
 const WEB_UPLOAD_MAX_FILES = 10;
 
@@ -668,13 +668,10 @@ $("#chat-form").addEventListener("submit", async (event) => {
 });
 
 const sessionsToggle = $("#sessions-toggle");
-const mobileLayout = window.matchMedia("(min-width: 0px)");
 
 function updateSessionsToggle() {
   const sidebar = $("#sessions-sidebar");
-  const expanded = mobileLayout.matches
-    ? sidebar.classList.contains("open")
-    : !document.querySelector(".workspace").classList.contains("sidebar-collapsed");
+  const expanded = sidebar.classList.contains("open");
 
   sessionsToggle.setAttribute("aria-expanded", String(expanded));
   sessionsToggle.setAttribute(
@@ -744,7 +741,6 @@ sessionsToggle.addEventListener("click", () => {
   updateSessionsToggle();
 });
 
-mobileLayout.addEventListener?.("change", updateSessionsToggle);
 updateSessionsToggle();
 
 $("#model-select").addEventListener("change", async (event) => {
