@@ -200,7 +200,6 @@ def dump(
             "verbosity": settings.verbosity,
             "max_tokens": settings.max_tokens,
             "compression_on": settings.compression_on,
-            "keep_recent": settings.keep_recent,
             "web_search": settings.web_search,
             "show_reasoning": settings.show_reasoning,
         },
@@ -265,7 +264,6 @@ def restore(
         verbosity=defaults.verbosity,
         max_tokens=defaults.max_tokens,
         compression_on=defaults.compression_on,
-        keep_recent=defaults.keep_recent,
     )
     # Модель могла исчезнуть из реестра между версиями — тогда оставляем дефолт.
     model = raw_settings.get("model")
@@ -280,10 +278,8 @@ def restore(
         value = raw_settings.get(name)
         if isinstance(value, str):
             setattr(settings, name, value)
-    for name in ("max_tokens", "keep_recent"):
-        value = raw_settings.get(name)
-        if isinstance(value, int) and not isinstance(value, bool):
-            setattr(settings, name, value)
+    # Старое max_tokens в сохранённой сессии игнорируем: лимит теперь общий,
+    # задаётся оператором через MAX_TOKENS и применяется ко всем клиентам.
     if isinstance(raw_settings.get("compression_on"), bool):
         settings.compression_on = raw_settings["compression_on"]
     if isinstance(raw_settings.get("web_search"), bool):
@@ -291,7 +287,11 @@ def restore(
     if isinstance(raw_settings.get("show_reasoning"), bool):
         settings.show_reasoning = raw_settings["show_reasoning"]
 
-    info = get_model(settings.model)
+    # Восстановление сессии должно учитывать API-лимит модели, если каталог
+    # уже загружен; иначе используем статический fallback.
+    from chat_bot.model_catalog import catalog
+
+    info = catalog.get(settings.model) or get_model(settings.model)
     if info is not None:
         settings.clamp_to_model(info)
 

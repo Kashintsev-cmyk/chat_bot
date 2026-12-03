@@ -1,5 +1,5 @@
 from chat_bot.models import get_model
-from chat_bot.settings import MAX_TOKENS_CHOICES, UserSettings
+from chat_bot.settings import UserSettings
 
 
 def _settings(model_id: str, **kw) -> UserSettings:
@@ -52,13 +52,13 @@ def test_clamp_model_without_reasoning():
     assert s.reasoning_effort == ""
 
 
-def test_clamp_max_tokens_above_choices():
+def test_clamp_max_tokens_to_model_cap():
     m = get_model("anthropic/claude-haiku-5.5")
     assert m is not None
     s = _settings(m.id, max_tokens=999_999)
     s.clamp_to_model(m)
-    assert s.max_tokens in MAX_TOKENS_CHOICES
     assert s.max_tokens <= m.capabilities.max_output_tokens
+    assert s.max_tokens == m.capabilities.max_output_tokens
 
 
 def test_clamp_preserves_valid_choice():
@@ -67,6 +67,15 @@ def test_clamp_preserves_valid_choice():
     s = _settings(m.id, max_tokens=2048)
     s.clamp_to_model(m)
     assert s.max_tokens == 2048
+
+
+def test_clamp_keeps_zero_as_max():
+    """0 — «максимум модели»: clamp_to_model не должен его подменять."""
+    m = get_model("anthropic/claude-haiku-5.5")
+    assert m is not None
+    s = _settings(m.id, max_tokens=0)
+    s.clamp_to_model(m)
+    assert s.max_tokens == 0
 
 
 def test_clamp_all_models_idempotent():

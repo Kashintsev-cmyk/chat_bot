@@ -24,28 +24,25 @@ def _dialog(pairs: int) -> list[Message]:
 
 
 def test_split_point_none_when_short() -> None:
-    assert split_point(_dialog(2), keep_recent=2) is None
+    assert split_point(_dialog(2)) is None
 
 
-def test_split_point_cuts_on_user_boundary() -> None:
-    history = _dialog(8)  # 16 сообщений
-    cut = split_point(history, keep_recent=6)
-    assert cut is not None
-    assert history[cut].role == "user"
-    assert cut + 6 >= len(history) - 1
+def test_split_point_selects_entire_history() -> None:
+    history = _dialog(8)
+    assert split_point(history) == len(history)
 
 
-def test_split_point_none_when_keep_covers_all() -> None:
+def test_split_point_selects_all_when_history_is_long_enough() -> None:
     history = _dialog(6)
-    assert split_point(history, keep_recent=len(history)) is None
+    assert split_point(history) == len(history)
 
 
 def test_split_point_threshold_constant() -> None:
     assert MIN_TOTAL == 10
-    assert split_point(_dialog(4), keep_recent=2) is None
+    assert split_point(_dialog(4)) is None
 
 
-async def test_compress_returns_recent_and_stores_summary() -> None:
+async def test_compress_summarizes_entire_history_without_raw_tail() -> None:
     history = _dialog(8)
     state = CompressionState()
     calls: list[str] = []
@@ -57,13 +54,12 @@ async def test_compress_returns_recent_and_stores_summary() -> None:
     result = await compress(
         state,
         history,
-        keep_recent=4,
         summary_model="m-haiku",
         summarize=fake,
         budget=0,
     )
     assert result is not None
-    assert len(result) < len(history)
+    assert result == []
     assert state.summary == "краткая сводка"
     assert calls == ["m-haiku"]
 
@@ -82,7 +78,6 @@ async def test_compress_ptl_retry_drops_old_rounds() -> None:
     result = await compress(
         state,
         history,
-        keep_recent=4,
         summary_model="m",
         summarize=fake,
         budget=0,
@@ -104,7 +99,6 @@ async def test_compress_failure_increments_streak_then_cooldown() -> None:
             await compress(
                 state,
                 history,
-                keep_recent=4,
                 summary_model="m",
                 summarize=boom,
                 budget=0,
@@ -124,7 +118,6 @@ async def test_compress_failure_increments_streak_then_cooldown() -> None:
         await compress(
             state,
             history,
-            keep_recent=4,
             summary_model="m",
             summarize=never,
             budget=0,
@@ -151,7 +144,7 @@ def test_build_context_without_system_or_summary() -> None:
 
 @pytest.mark.parametrize("n", [0, 1])
 def test_split_point_tiny_history(n: int) -> None:
-    assert split_point(_dialog(n), keep_recent=1) is None
+    assert split_point(_dialog(n)) is None
 
 
 # ---------- P1.1: триггер по токенам ----------
@@ -183,41 +176,41 @@ def test_estimate_tokens_scales_linearly():
 
 def test_should_compress_below_min_total():
     h = _msgs(MIN_TOTAL - 1, "x" * 10_000)
-    assert not should_compress(h, keep_recent=2, budget=100_000)
+    assert not should_compress(h, budget=100_000)
 
 
 def test_should_compress_at_budget_triggers():
     """Триггер — абсолютный бюджет: ровно 40K токенов при бюджете 40K."""
     history = _msgs(30, "x" * 4_000)  # 30 * 4000 // 3 = 40K токенов
     assert estimate_tokens(history) == 40_000
-    assert should_compress(history, keep_recent=6, budget=40_000)
+    assert should_compress(history, budget=40_000)
 
 
 def test_should_compress_just_below_budget_no_trigger():
     """Один токен ниже бюджета — ещё рано: событие сжатия стоит ~10 ходов."""
     history = _msgs(30, "x" * 4_000)  # 40K токенов
-    assert not should_compress(history, keep_recent=6, budget=40_001)
+    assert not should_compress(history, budget=40_001)
 
 
 def test_should_compress_below_budget():
     h = _msgs(20, "x" * 30)  # ~200 токенов
-    assert not should_compress(h, keep_recent=4, budget=45_000)
+    assert not should_compress(h, budget=45_000)
 
 
 def test_should_compress_above_budget():
     # 30 сообщений * 10_000 симв. // 3 = 100K токенов; бюджет 45K — триггер
     h = _msgs(30, "x" * 10_000)
-    assert should_compress(h, keep_recent=6, budget=45_000)
+    assert should_compress(h, budget=45_000)
 
 
-def test_should_compress_respects_old_share():
-    h = _msgs(10, "x" * 100_000)  # keep_recent=9 → old_share=0.1
-    assert not should_compress(h, keep_recent=9, budget=100_000)
+def test_should_compress_at_budget_without_old_share_rule():
+    h = _msgs(10, "x" * 100_000)  # достаточно сообщений, бюджет превышен
+    assert should_compress(h, budget=100_000)
 
 
 def test_should_compress_high_budget_no_trigger():
     h = _msgs(30, "x" * 10_000)  # ~100K токенов
-    assert not should_compress(h, keep_recent=6, budget=200_000)
+    assert not should_compress(h, budget=200_000)
 
 
 def test_default_budget_is_the_registry_one():
@@ -276,10 +269,9 @@ def test_should_compress_uses_provider_fact():
     """
     h = _msgs(20, "x" * 100)  # ~666 токенов по эвристике
     est = estimate_tokens(h)
-    assert not should_compress(h, keep_recent=6, budget=100_000)
+    assert not should_compress(h, budget=100_000)
     assert should_compress(
         h,
-        keep_recent=6,
         budget=100_000,
         last_input_tokens=est * 200,  # факт в 200 раз больше эвристики
         last_estimate_tokens=est,
@@ -305,7 +297,6 @@ async def test_compress_archives_full_old_block() -> None:
     result = await compress(
         state,
         history,
-        keep_recent=4,
         summary_model="m",
         summarize=fake,
         budget=0,
@@ -338,7 +329,6 @@ async def test_compress_archives_original_before_ptl_drop() -> None:
     result = await compress(
         state,
         history,
-        keep_recent=4,
         summary_model="m",
         summarize=fake,
         budget=0,
@@ -363,7 +353,6 @@ async def test_compress_archive_failure_does_not_break_result() -> None:
     result = await compress(
         state,
         history,
-        keep_recent=4,
         summary_model="m",
         summarize=fake,
         budget=0,
@@ -384,7 +373,6 @@ async def test_compress_without_archive_still_works() -> None:
         await compress(
             state,
             history,
-            keep_recent=4,
             summary_model="m",
             summarize=fake,
             budget=0,
@@ -407,7 +395,6 @@ async def test_compress_not_triggered_does_not_archive() -> None:
     result = await compress(
         CompressionState(),
         _dialog(3),
-        keep_recent=2,
         summary_model="m",
         summarize=fake,
         budget=0,
@@ -429,7 +416,6 @@ async def test_force_compression_bypasses_budget_and_cooldown() -> None:
     result = await compress(
         state,
         _dialog(10),
-        keep_recent=4,
         summary_model="m",
         summarize=fake,
         budget=1_000_000,
@@ -437,7 +423,7 @@ async def test_force_compression_bypasses_budget_and_cooldown() -> None:
     )
 
     assert result is not None
-    assert len(result) == 4
+    assert result == []
     assert calls == 1
     assert state.summary == "сводка"
     assert state.cooldown == 0

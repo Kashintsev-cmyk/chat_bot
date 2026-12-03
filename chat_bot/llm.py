@@ -184,10 +184,12 @@ def build_request_kwargs(
       с `TypeError: unexpected keyword argument 'plugins'`.
     """
     caps = model_info.capabilities
+    # max_tokens == 0 — «максимум модели»: подставляем потолок из capabilities.
+    effective_max = max_tokens if max_tokens > 0 else caps.max_output_tokens
     kwargs: dict[str, Any] = {
         "model": model_info.id,
         "messages": list(messages),
-        "max_tokens": min(max_tokens, caps.max_output_tokens),
+        "max_tokens": min(effective_max, caps.max_output_tokens),
     }
     # Гейт по caps.reasoning_effort, а не по caps.reasoning: /models отдаёт
     # АГРЕГАТ supported_parameters по всем провайдерам, и он обещает параметр,
@@ -473,7 +475,15 @@ class LLMClient:
         `web_search` — встроенный поиск RouterAI (plugins через extra_body).
         Игнорируется, если модель его не поддерживает (`caps.web_search`).
         """
-        info = model if isinstance(model, ModelInfo) else get_model(model)
+        info: ModelInfo | None
+        if isinstance(model, ModelInfo):
+            info = model
+        else:
+            # Использовать свежие capabilities из API-каталога, если они есть;
+            # при недоступности API сохранить статический fallback.
+            from chat_bot.model_catalog import catalog
+
+            info = catalog.get(model) or get_model(model)
         if info is None:
             raise LLMError(f"Unknown model: {model}", retryable=False)
         kwargs = build_request_kwargs(

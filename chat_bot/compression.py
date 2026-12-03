@@ -2,7 +2,6 @@
 
 Логика повторяет agent-coder/agent/compression.py:
 - сжимаем только если сообщений >= MIN_TOTAL и старая часть не слишком мала;
-- последние keep_recent сообщений остаются дословно;
 - при ошибке переполнения контекста суммаризатора отбрасываем самые старые
   раунды (PTL-retry, до PTL_MAX_RETRIES раз, по _PTL_DROP_FRACTION за раз);
 - после _MAX_FAIL_STREAK неудач подряд сжатие временно отключается.
@@ -22,7 +21,6 @@ from chat_bot.models import DEFAULT_CONTEXT_BUDGET
 logger = logging.getLogger(__name__)
 
 MIN_TOTAL = 10  # минимум сообщений, при котором вообще имеет смысл сжимать
-MIN_OLD_SHARE = 0.2  # если старая часть меньше этой доли — сжатие не выгодно
 _TOKENS_PER_CHAR = 3  # грубая эвристика: 1 токен ≈ 3 символа (RU+EN)
 # Изображение не считается по символам: в content его нет. Замер на живом
 # RouterAI: 8x8 PNG = 30 prompt-токенов у Claude и 1507 у GPT-6 Luna.
@@ -152,7 +150,6 @@ def provider_ratio(last_input_tokens: int = 0, last_estimate_tokens: int = 0) ->
 
 def should_compress(
     history: list[Message],
-    keep_recent: int,
     budget: int = DEFAULT_CONTEXT_BUDGET,
     last_input_tokens: int = 0,
     last_estimate_tokens: int = 0,
@@ -168,7 +165,7 @@ def should_compress(
     last_input_tokens/last_estimate_tokens — факт usage предыдущего запроса
     и оценка тех же сообщений (см. `effective_tokens`).
     """
-    split_idx = split_point(history, keep_recent)
+    split_idx = split_point(history)
     if split_idx is None:
         return False
     tokens = effective_tokens(history, last_input_tokens, last_estimate_tokens)
@@ -184,29 +181,12 @@ def should_compress(
     return result
 
 
-def split_point(history: list[Message], keep_recent: int) -> int | None:
-    """Индекс, до которого сообщения уходят в сводку; None — сжимать не нужно."""
+def split_point(history: list[Message]) -> int | None:
+    """Вся история уходит в сводку; None — истории пока недостаточно."""
     total = len(history)
     if total < MIN_TOTAL:
         return None
-    cut = total - keep_recent
-    if cut <= 0:
-        return None
-    old_share = cut / total
-    if old_share < MIN_OLD_SHARE:
-        logger.info(
-            "split_point blocked: old_share=%.2f < MIN_OLD_SHARE=%.2f (cut=%d/%d)",
-            old_share,
-            MIN_OLD_SHARE,
-            cut,
-            total,
-        )
-        return None
-    # Старая часть должна начинаться с user и заканчиваться assistant,
-    # чтобы не резать раунд посередине.
-    while cut > 0 and history[cut].role != "user":
-        cut -= 1
-    return cut if cut > 0 else None
+    return total
 
 
 def _transcript(messages: list[Message]) -> str:
@@ -231,7 +211,6 @@ def drop_oldest_rounds(old: list[Message]) -> list[Message]:
 async def compress(
     state: CompressionState,
     history: list[Message],
-    keep_recent: int,
     summary_model: str,
     summarize: Summarizer,
     max_tokens: int = 2048,
@@ -265,18 +244,17 @@ async def compress(
         return None
     if not force and not should_compress(
         history,
-        keep_recent,
         budget,
         last_input_tokens=last_input_tokens,
         last_estimate_tokens=last_estimate_tokens,
     ):
         return None
-    cut = split_point(history, keep_recent)
+    cut = split_point(history)
     if cut is None:  # недостаточно истории даже для принудительного сжатия
         return None
 
     old = history[:cut]
-    recent = history[cut:]
+    recent: list[Message] = []
     previous = state.summary
     # Оригинал до PTL-урезаний: в архив должен попасть полный текст, иначе
     # архив теряет ровно тот кусок, ради которого его и завели.

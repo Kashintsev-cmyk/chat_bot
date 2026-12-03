@@ -71,10 +71,10 @@ class Settings:
     models_cache_dir: str = ""
     default_model: str = DEFAULT_MODEL
     summary_model: str = DEFAULT_SUMMARY_MODEL
-    # Значения по умолчанию для новой сессии (пользователь меняет их в /settings).
-    default_max_tokens: int = 8192
+    # Общий операторский предел ответа для всех клиентов.
+    # 0 — максимум выбранной модели; положительное значение — общий потолок.
+    default_max_tokens: int = 0
     default_compression_on: bool = True
-    default_keep_recent: int = 6
     # Встроенный web search RouterAI: `plugins=[{"id": "web", ...}]` в
     # extra_body. Передаётся только для моделей с caps.web_search (у DeepSeek
     # его нет вовсе) и только когда пользователь включил тумблер.
@@ -113,13 +113,9 @@ class Settings:
         if missing:
             raise ValueError("Не заданы переменные окружения: " + ", ".join(missing))
 
-        max_tokens = _parse_int(source.get("MAX_TOKENS", "8192"), "MAX_TOKENS")
-        if max_tokens < 1:
-            raise ValueError("MAX_TOKENS должен быть >= 1")
-
-        keep_recent = _parse_int(source.get("KEEP_RECENT", "6"), "KEEP_RECENT")
-        if keep_recent < 1:
-            raise ValueError("KEEP_RECENT должен быть >= 1")
+        max_tokens = _parse_int(source.get("MAX_TOKENS", "0"), "MAX_TOKENS")
+        if max_tokens < 0:
+            raise ValueError("MAX_TOKENS должен быть >= 0 (0 = максимум модели)")
 
         max_history = _parse_int(source.get("MAX_HISTORY", "0"), "MAX_HISTORY")
         if max_history < 0:
@@ -139,7 +135,6 @@ class Settings:
             summary_model=_parse_model(source, "SUMMARY_MODEL", DEFAULT_SUMMARY_MODEL),
             default_max_tokens=max_tokens,
             default_compression_on=compression not in ("0", "false", "no", "off"),
-            default_keep_recent=keep_recent,
             web_search_max_results=_parse_positive_int(
                 source.get("WEB_SEARCH_MAX_RESULTS", "5"), "WEB_SEARCH_MAX_RESULTS"
             ),

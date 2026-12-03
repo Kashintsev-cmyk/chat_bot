@@ -53,15 +53,11 @@ from chat_bot.images import (
 from chat_bot.llm import Completion, ContextLengthError, LLMClient
 from chat_bot.llm_retry import complete_with_ptl_retry
 from chat_bot.messages import Message as ChatMessage
+from chat_bot.model_catalog import catalog
 from chat_bot.models import MODEL_IDS, TIER_TITLES, TIERS, get_model
 from chat_bot.pricing import compression_budget, estimate_cost
 from chat_bot.routerai_usage import fetch_generation
-from chat_bot.settings import (
-    KEEP_RECENT_CHOICES,
-    MAX_TOKENS_CHOICES,
-    SYSTEM_PROMPT_MAX_LEN,
-    UserSettings,
-)
+from chat_bot.settings import SYSTEM_PROMPT_MAX_LEN, UserSettings
 from chat_bot.state import (
     DELETE_LAST,
     DELETE_OK,
@@ -77,7 +73,6 @@ logger = logging.getLogger(__name__)
 _TAG = re.compile(r"<[^>]+>")
 
 TELEGRAM_LIMIT = 4096
-_HISTORY_LIMIT_KEEP_RATIO = 0.75
 ERROR_TEXT = "Не удалось получить ответ от модели. Попробуйте позже."
 DENIED_TEXT = "Доступ закрыт."
 DEFAULT_IMAGE_PROMPT = "Что на этом изображении?"
@@ -804,22 +799,11 @@ class BotApp:
                 if compression_due_to_limit and len(session.history) >= MIN_TOTAL:
                     # Сжимаем до вытеснения первых сообщений из истории: иначе
                     # префикс запроса изменится и автоматический cache_read пропадёт.
-                    keep_recent = max(
-                        1,
-                        min(
-                            history_limit - 4,
-                            max(
-                                s.keep_recent,
-                                int(len(session.history) * _HISTORY_LIMIT_KEEP_RATIO),
-                            ),
-                        ),
-                    )
                     compressed = await self._maybe_compress(
                         session,
                         chat_id,
                         sticky_id,
                         force=True,
-                        keep_recent=keep_recent,
                     )
                     if not compressed and len(session.history) + 2 > history_limit:
                         await message.answer(
@@ -950,7 +934,6 @@ class BotApp:
         session_id: str = "",
         *,
         force: bool = False,
-        keep_recent: int | None = None,
     ) -> bool:
         """Сжать историю перед запросом, если она стала длинной.
 
@@ -977,17 +960,15 @@ class BotApp:
             )
 
         budget = _compression_budget(session)
-        selected_keep_recent = s.keep_recent if keep_recent is None else keep_recent
         logger.info(
             "_maybe_compress: model=%s, history=%d, compression_on=%s, "
-            "cooldown=%d, budget=%d, keep_recent=%d, force=%s, "
+            "cooldown=%d, budget=%d, force=%s, "
             "last_input=%d, last_est=%d",
             s.model,
             len(session.history),
             s.compression_on,
             session.compression.cooldown,
             budget,
-            selected_keep_recent,
             force,
             session.last_input_tokens,
             session.last_estimate_tokens,
@@ -995,7 +976,6 @@ class BotApp:
         recent = await compress(
             state=session.compression,
             history=session.history,
-            keep_recent=selected_keep_recent,
             summary_model=self.settings.summary_model,
             summarize=summarize,
             budget=budget,
@@ -1172,7 +1152,7 @@ class BotApp:
             )
         elif data.startswith(kb.CB_MODEL):
             idx = int(data[len(kb.CB_MODEL) :])
-            m = get_model(MODEL_IDS[idx])
+            m = catalog.get(MODEL_IDS[idx]) or get_model(MODEL_IDS[idx])
             assert m is not None
             s.model = m.id
             s.clamp_to_model(m)
@@ -1231,25 +1211,6 @@ class BotApp:
                 kb.verbosity_keyboard(level, levels),
             )
             await callback.answer(f"→ {level}")
-        elif data == kb.CB_TOKENS:
-            m = get_model(s.model)
-            assert m is not None
-            await show(
-                kb.tokens_text(s.max_tokens, m.capabilities.max_output_tokens),
-                kb.tokens_keyboard(s.max_tokens, m.capabilities.max_output_tokens),
-            )
-        elif data.startswith(kb.CB_TOKENS_SET):
-            value = int(data[len(kb.CB_TOKENS_SET) :])
-            if value not in MAX_TOKENS_CHOICES:
-                await callback.answer("Недопустимое значение.", show_alert=True)
-                return
-            s.max_tokens = value
-            m = get_model(s.model)
-            assert m is not None
-            await show(
-                kb.tokens_text(value, m.capabilities.max_output_tokens),
-                kb.tokens_keyboard(value, m.capabilities.max_output_tokens),
-            )
         elif data == kb.CB_COMPRESS:
             await show(
                 kb.compression_text(s, bool(session.compression.summary)),
@@ -1291,16 +1252,6 @@ class BotApp:
             )
         elif data == kb.CB_COMPRESS_TOGGLE:
             s.compression_on = not s.compression_on
-            await show(
-                kb.compression_text(s, bool(session.compression.summary)),
-                kb.compression_keyboard(s),
-            )
-        elif data.startswith(kb.CB_KEEP_SET):
-            value = int(data[len(kb.CB_KEEP_SET) :])
-            if value not in KEEP_RECENT_CHOICES:
-                await callback.answer("Недопустимое значение.", show_alert=True)
-                return
-            s.keep_recent = value
             await show(
                 kb.compression_text(s, bool(session.compression.summary)),
                 kb.compression_keyboard(s),
@@ -1672,7 +1623,6 @@ async def run_bot(settings: Settings) -> None:
         model=settings.default_model,
         max_tokens=settings.default_max_tokens,
         compression_on=settings.default_compression_on,
-        keep_recent=settings.default_keep_recent,
     )
     storage = SessionStorage(Path(settings.session_db) if settings.session_db else None)
     if storage.prepare():

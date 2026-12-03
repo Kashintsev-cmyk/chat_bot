@@ -214,7 +214,7 @@ async def test_chat_does_not_force_compress_before_positive_history_limit() -> N
 
 
 @pytest.mark.asyncio
-async def test_chat_compresses_before_history_limit_trims_prefix() -> None:
+async def test_chat_compresses_all_history_before_history_limit() -> None:
     llm = RecordingLLM()
     app, store = _app(llm, max_history=10)
     session = store.get(UID)
@@ -227,8 +227,7 @@ async def test_chat_compresses_before_history_limit_trims_prefix() -> None:
     assert len(llm.calls) == 2  # суммаризация перед обычным запросом
     assert session.compression.summary == "ok"
     assert len(session.history) <= store.max_history
-    assert "вопрос 0" not in [item.content for item in session.history]
-    assert "вопрос 2" in [item.content for item in session.history]
+    assert [item.content for item in session.history] == ["новый вопрос", "ok"]
     assert "Сводка диалога:" in llm.calls[1]["messages"][0]["content"]
 
 

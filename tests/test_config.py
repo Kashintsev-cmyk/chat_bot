@@ -82,7 +82,6 @@ def test_max_history_not_int() -> None:
 def test_compression_defaults_and_toggle() -> None:
     settings = Settings.from_env(BASE_ENV)
     assert settings.default_compression_on is True
-    assert settings.default_keep_recent == 6
     off = Settings.from_env({**BASE_ENV, "COMPRESSION_ON": "0"})
     assert off.default_compression_on is False
 
@@ -90,12 +89,6 @@ def test_compression_defaults_and_toggle() -> None:
 def test_summary_model_must_be_in_catalog() -> None:
     env = {**BASE_ENV, "SUMMARY_MODEL": "openai/gpt-4o"}
     with pytest.raises(ValueError, match="SUMMARY_MODEL"):
-        Settings.from_env(env)
-
-
-def test_keep_recent_must_be_positive() -> None:
-    env = {**BASE_ENV, "KEEP_RECENT": "0"}
-    with pytest.raises(ValueError, match="KEEP_RECENT"):
         Settings.from_env(env)
 
 

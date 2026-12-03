@@ -13,7 +13,7 @@ from chat_bot.models import (
     TIERS,
     ModelInfo,
 )
-from chat_bot.settings import KEEP_RECENT_CHOICES, MAX_TOKENS_CHOICES, UserSettings
+from chat_bot.settings import UserSettings
 from chat_bot.state import SESSION_NAME_MAX_LEN
 
 REASONING_LABELS: dict[str, str] = {
@@ -44,17 +44,13 @@ CB_REASONING = "st:reason"
 CB_REASONING_SET = "st:reason:"  # + уровень
 CB_VERBOSITY = "st:verbosity"
 CB_VERBOSITY_SET = "st:verbosity:"  # + уровень
-CB_TOKENS = "st:tokens"
-CB_TOKENS_SET = "st:tokens:"  # + число
 CB_COMPRESS = "st:compress"
 CB_COMPRESS_TOGGLE = "st:compress:toggle"
 CB_WEB = "st:web"
 CB_WEB_TOGGLE = "st:web:toggle"
 CB_REASON = "st:reasoning"
 CB_REASON_TOGGLE = "st:reasoning:toggle"
-CB_KEEP = "st:keep"
 CB_EXPORT = "st:export"  # скачать активную сессию (.md)
-CB_KEEP_SET = "st:keep:"  # + число
 CB_SYSTEM = "st:system"
 CB_SYSTEM_SET = "st:system:set"
 CB_SYSTEM_CLEAR = "st:system:clear"
@@ -116,7 +112,6 @@ def settings_text(settings: UserSettings, model: ModelInfo | None, history: int)
         lines.append(f"💭 Reasoning: <b>{settings.reasoning_effort or '—'}</b>")
     if model is not None and model.capabilities.verbosity:
         lines.append(f"📏 Verbosity: <b>{settings.verbosity or '—'}</b>")
-    lines.append(f"📏 Max tokens: <b>{settings.max_tokens}</b>")
     if model is not None and model.capabilities.web_search:
         web = "вкл" if settings.web_search else "выкл"
         lines.append(f"🌐 Web search: <b>{web}</b>")
@@ -124,7 +119,7 @@ def settings_text(settings: UserSettings, model: ModelInfo | None, history: int)
         shown = "вкл" if settings.show_reasoning else "выкл"
         lines.append(f"💭 Показ рассуждений: <b>{shown}</b>")
     lines.append(f"🧾 История: <b>{history}</b> сообщ.")
-    lines.append(f"🗜 Сжатие: <b>{compress}</b> (последние {settings.keep_recent})")
+    lines.append(f"🗜 Сжатие: <b>{compress}</b>")
     lines.append(f"📝 System prompt: <b>{system}</b>")
     return "\n".join(lines)
 
@@ -145,13 +140,11 @@ def main_menu_keyboard(model: ModelInfo | None) -> InlineKeyboardMarkup:
         buttons.append(_btn("💭 Reasoning", CB_REASONING))
     if model is not None and model.capabilities.verbosity:
         buttons.append(_btn("📏 Verbosity", CB_VERBOSITY))
-    buttons.append(_btn("📏 Max tokens", CB_TOKENS))
     if model is not None and model.capabilities.web_search:
         buttons.append(_btn("🌐 Web search", CB_WEB))
     if model is not None and model.capabilities.reasoning_grading:
         buttons.append(_btn("💭 Рассуждения", CB_REASON))
     buttons += [
-        _btn("🗜 Сжатие", CB_COMPRESS),
         _btn("📝 System prompt", CB_SYSTEM),
         _btn("🗂 Сессии", CB_SESSIONS),
         _btn("📥 Скачать сессию", CB_EXPORT),
@@ -263,30 +256,12 @@ def verbosity_keyboard(current: str, levels: tuple[str, ...]) -> InlineKeyboardM
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def tokens_text(current: int, limit: int) -> str:
-    return (
-        "📏 <b>Max tokens (лимит ответа)</b>\n\n"
-        f"Текущий: <b>{current}</b>\n"
-        f"Потолок модели: <b>{limit}</b>"
-    )
-
-
-def tokens_keyboard(current: int, limit: int) -> InlineKeyboardMarkup:
-    valid = [v for v in MAX_TOKENS_CHOICES if v <= limit] or [MAX_TOKENS_CHOICES[0]]
-    rows: list[list[InlineKeyboardButton]] = [
-        [_btn(_mark(v == current, str(v)), f"{CB_TOKENS_SET}{v}")] for v in valid
-    ]
-    rows.append([_btn("⬅️ Назад", CB_MENU)])
-    return InlineKeyboardMarkup(inline_keyboard=rows)
-
-
 def compression_text(settings: UserSettings, summary_ready: bool) -> str:
     state = "включено" if settings.compression_on else "выключено"
     summary = "есть" if summary_ready else "пока нет"
     return (
         "🗜 <b>Сжатие истории</b>\n\n"
         f"Статус: <b>{state}</b>\n"
-        f"Последние сообщения без сжатия: <b>{settings.keep_recent}</b>\n"
         f"Сводка старой части: <b>{summary}</b>\n\n"
         "Когда диалог становится длинным, старая часть заменяется краткой сводкой."
     )
@@ -295,12 +270,6 @@ def compression_text(settings: UserSettings, summary_ready: bool) -> str:
 def compression_keyboard(settings: UserSettings) -> InlineKeyboardMarkup:
     toggle = "⏸ Выключить" if settings.compression_on else "▶️ Включить"
     rows: list[list[InlineKeyboardButton]] = [[_btn(toggle, CB_COMPRESS_TOGGLE)]]
-    rows.append(
-        [
-            _btn(_mark(v == settings.keep_recent, f"keep {v}"), f"{CB_KEEP_SET}{v}")
-            for v in KEEP_RECENT_CHOICES
-        ]
-    )
     rows.append([_btn("⬅️ Назад", CB_MENU)])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 

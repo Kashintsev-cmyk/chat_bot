@@ -128,7 +128,7 @@ def test_restore_rejects_foreign_schema_version() -> None:
 
 def test_restore_rejects_settings_of_wrong_type() -> None:
     raw = _dump().replace('"settings": {', '"settings": ["oops", {')
-    raw = raw.replace('"keep_recent": 6}', '"keep_recent": 6}]')
+    raw = raw.replace('"show_reasoning": false}', '"show_reasoning": false}]')
     assert restore(raw, _settings(), 40) is None
 
 

@@ -230,9 +230,8 @@ compression_budget(model) = min(caps.context_budget, tier.threshold - TIER_SAFET
 | `ROUTERAI_API_KEY` | ключ RouterAI | — (обязательно) |
 | `DEFAULT_MODEL` | модель для новых пользователей | `anthropic/claude-sonnet-5.5` |
 | `SUMMARY_MODEL` | модель для сжатия истории | `openai/gpt-6-luna` |
-| `MAX_TOKENS` | лимит токенов ответа | `8192` |
+| `MAX_TOKENS` | общий лимит ответа; `0` — максимум выбранной модели | `0` |
 | `COMPRESSION_ON` | сжатие истории по умолчанию (`1`/`0`) | `1` |
-| `KEEP_RECENT` | сообщений без сжатия по умолчанию | `6` |
 | `MAX_HISTORY` | жёсткий потолок сообщений; `0` отключает лимит | `0` |
 | `SESSION_DB` | путь к SQLite-файлу сессий; пусто = только память (и без архива) | пусто |
 | `ALLOWED_USER_IDS` | id через запятую; пусто = доступ всем | пусто |

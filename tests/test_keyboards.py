@@ -5,7 +5,6 @@ from chat_bot.keyboards import (
     model_card_text,
     models_keyboard,
     settings_text,
-    tokens_keyboard,
 )
 from chat_bot.models import get_model
 from chat_bot.settings import UserSettings
@@ -38,7 +37,7 @@ def test_main_menu_no_reasoning_but_verbosity_for_claude():
     assert any("Verbosity" in t for row in rows for t in row)
 
 
-def test_main_menu_always_has_max_tokens():
+def test_main_menu_does_not_show_max_tokens():
     for mid in (
         "anthropic/claude-haiku-5.5",
         "deepseek/deepseek-v4-pro-0813",
@@ -46,7 +45,7 @@ def test_main_menu_always_has_max_tokens():
         m = get_model(mid)
         assert m is not None
         rows = _flat_rows(main_menu_keyboard(m))
-        assert any("Max tokens" in t for row in rows for t in row), mid
+        assert not any("Max tokens" in t for row in rows for t in row), mid
 
 
 def test_main_menu_none_still_renders():
@@ -61,11 +60,23 @@ def test_main_menu_has_export_button():
 
 
 def test_main_menu_uses_two_columns():
-    """Меню в два столбца: в каждой строке не больше двух кнопок, кроме «Закрыть»."""
+    """Меню в два столбца, внизу — отдельная кнопка закрытия."""
     kb = main_menu_keyboard(get_model("anthropic/claude-haiku-5.5"))
     widths = [len(row) for row in kb.inline_keyboard]
     assert max(widths) == 2
+    assert len(kb.inline_keyboard[-1]) == 1
     assert kb.inline_keyboard[-1][0].callback_data == CB_CLOSE
+
+
+def test_main_menu_hides_compression_button():
+    kb = main_menu_keyboard(get_model("anthropic/claude-haiku-5.5"))
+    buttons = [
+        btn
+        for row in kb.inline_keyboard
+        for btn in row
+    ]
+    assert all("Сжатие" not in btn.text for btn in buttons)
+    assert all(btn.callback_data != "st:compress" for btn in buttons)
 
 
 def test_models_keyboard_has_tier_headers():
@@ -80,18 +91,6 @@ def test_model_card_shows_badges():
     text = model_card_text(m, is_current=False)
     assert "🔧 tools" in text
     assert "👁 vision" not in text  # text-only модель
-
-
-def test_tokens_keyboard_clamped_by_limit():
-    kb = tokens_keyboard(current=4096, limit=8192)
-    values = [
-        int(btn.callback_data.split(":")[-1])
-        for row in kb.inline_keyboard
-        for btn in row
-        if btn.callback_data and btn.callback_data.startswith("st:tokens:")
-    ]
-    assert max(values) <= 8192
-    assert all(v in (1024, 2048, 4096, 8192) for v in values)
 
 
 def test_settings_text_hides_reasoning_when_unsupported():

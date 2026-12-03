@@ -105,6 +105,18 @@ def test_kwargs_max_tokens_clamped():
     assert kw["max_tokens"] == m.capabilities.max_output_tokens
 
 
+def test_kwargs_max_tokens_zero_uses_cap():
+    """max_tokens=0 — «максимум модели»: в запрос уходит потолок из capabilities."""
+    m = _model("anthropic/claude-haiku-5.5")
+    kw = build_request_kwargs(
+        m,
+        [{"role": "user", "content": "hi"}],
+        0,
+        "",
+    )
+    assert kw["max_tokens"] == m.capabilities.max_output_tokens
+
+
 def test_kwargs_tools_only_if_supported():
     m = _model("anthropic/claude-haiku-5.5")
     tools = [{"type": "function", "function": {"name": "x"}}]
