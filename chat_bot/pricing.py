@@ -87,6 +87,8 @@ class LongContextTier:
 
 # Цены RouterAI, ₽ за 1M токенов (input / output / cache_read), 2026-11-21.
 TARIFFS: dict[str, Tariff] = {
+    "google/gemini-3.1-flash-lite": Tariff(26.988845, 161.93307, 2.6988845),
+    "qwen/qwen3-coder": Tariff(32.386614, 107.95538, 10.795538),
     "deepseek/deepseek-v4.1-flash-1017": Tariff(5.288997, 29.383318, 0.293833),
     "anthropic/claude-haiku-5.5": Tariff(10.684843, 53.424215, 1.068484),
     "openai/gpt-6-luna": Tariff(10.684843, 53.424215, 1.068484),

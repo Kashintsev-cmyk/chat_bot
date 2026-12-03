@@ -8,7 +8,7 @@ from chat_bot.models import (
 
 
 def test_model_count():
-    assert len(MODELS) == 8
+    assert len(MODELS) == 10
 
 
 def test_unique_ids():
@@ -30,10 +30,14 @@ def test_legacy_model_ids_resolve_to_current_models():
         assert get_model(legacy_id) is get_model(model)
 
 
-def test_all_models_have_reasoning():
-    for m in MODELS.values():
-        assert m.capabilities.reasoning
-        assert m.capabilities.reasoning_levels[0] == "low"
+def test_reasoning_capabilities_match_registry():
+    for model_id, model in MODELS.items():
+        if model_id == "qwen/qwen3-coder":
+            assert not model.capabilities.reasoning
+            assert model.capabilities.reasoning_levels == ()
+        else:
+            assert model.capabilities.reasoning
+            assert model.capabilities.reasoning_levels[0] == "low"
 
 
 def test_deepseek_pro_text_only():
@@ -62,7 +66,7 @@ def test_tier_a_distribution():
     counts = dict.fromkeys(TIERS, 0)
     for m in MODELS.values():
         counts[m.tier] += 1
-    assert counts == {"fast": 3, "balanced": 4, "premium": 1}
+    assert counts == {"fast": 3, "balanced": 6, "premium": 1}
 
 
 def test_premium_is_opus_only():

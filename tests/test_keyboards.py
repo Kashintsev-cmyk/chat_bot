@@ -70,11 +70,7 @@ def test_main_menu_uses_two_columns():
 
 def test_main_menu_hides_compression_button():
     kb = main_menu_keyboard(get_model("anthropic/claude-haiku-5.5"))
-    buttons = [
-        btn
-        for row in kb.inline_keyboard
-        for btn in row
-    ]
+    buttons = [btn for row in kb.inline_keyboard for btn in row]
     assert all("Сжатие" not in btn.text for btn in buttons)
     assert all(btn.callback_data != "st:compress" for btn in buttons)
 
