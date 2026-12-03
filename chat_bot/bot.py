@@ -976,7 +976,7 @@ class BotApp:
         recent = await compress(
             state=session.compression,
             history=session.history,
-            summary_model=self.settings.summary_model,
+            summary_model=s.model,
             summarize=summarize,
             budget=budget,
             last_input_tokens=session.last_input_tokens,
@@ -1632,11 +1632,15 @@ async def run_bot(settings: Settings) -> None:
             "persist сессий выключен (SESSION_DB=%r) — история живёт только в памяти",
             settings.session_db,
         )
-    # Пригодность суммаризатора проверяем на старте: иначе узнаем о ней
-    # только по фейлам сжатия и cooldown'у в рантайме.
-    problem = summary_model_problem(settings.summary_model)
-    if problem is not None:
-        logger.warning("сжатие истории может не работать: %s", problem)
+    # Суммаризация выполняется той же моделью, что и основной диалог.
+    # Проверяем окно каждой модели относительно её экономического бюджета.
+    for model_id in MODEL_IDS:
+        problem = summary_model_problem(
+            model_id,
+            budget=compression_budget(model_id),
+        )
+        if problem is not None:
+            logger.warning("сжатие истории может не работать: %s", problem)
     store = SessionStore(
         defaults=defaults,
         max_history=settings.max_history,

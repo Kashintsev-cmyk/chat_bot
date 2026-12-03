@@ -262,6 +262,7 @@ def create_web_app(settings: Settings, bot_app: BotApp) -> FastAPI:
                         "id": model.id,
                         "title": model.title,
                         "tier": model.tier,
+                        "compression_budget": compression_budget(model.id),
                         "vision": model.capabilities.vision,
                         "web_search": model.capabilities.web_search,
                     }

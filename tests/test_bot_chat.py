@@ -225,6 +225,7 @@ async def test_chat_compresses_all_history_before_history_limit() -> None:
     await app._chat(FakeMessage(), session, "новый вопрос")  # type: ignore[arg-type]
 
     assert len(llm.calls) == 2  # суммаризация перед обычным запросом
+    assert llm.calls[0]["model"] == session.settings.model
     assert session.compression.summary == "ok"
     assert len(session.history) <= store.max_history
     assert [item.content for item in session.history] == ["новый вопрос", "ok"]

@@ -1,4 +1,4 @@
-"""Сжатие истории диалога: суммаризация старой части через SUMMARY_MODEL.
+"""Сжатие истории диалога: суммаризация старой части выбранной моделью.
 
 Логика повторяет agent-coder/agent/compression.py:
 - сжимаем только если сообщений >= MIN_TOTAL и старая часть не слишком мала;
@@ -355,15 +355,16 @@ def summary_model_problem(
     context = info.capabilities.context_window if info is not None else 0
     if context <= 0:
         return (
-            f"SUMMARY_MODEL={summary_model!r} неизвестен: нет context — "
+            f"Модель суммаризации {summary_model!r} неизвестна: нет context — "
             "сжатие истории работать не будет"
         )
     limit = budget if budget is not None else DEFAULT_CONTEXT_BUDGET
     need = int(limit * SUMMARY_MIN_CONTEXT_RATIO)
     if context < need:
         return (
-            f"SUMMARY_MODEL={summary_model!r}: context={context}, а бюджет сжатия "
-            f"{int(limit)} требует минимум {need} (×{SUMMARY_MIN_CONTEXT_RATIO}) — "
+            f"Модель суммаризации {summary_model!r}: context={context}, "
+            f"а бюджет сжатия {int(limit)} требует минимум "
+            f"{need} (×{SUMMARY_MIN_CONTEXT_RATIO}) — "
             "сжатие упрётся в context-length"
         )
     return None

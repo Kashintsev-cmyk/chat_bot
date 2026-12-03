@@ -444,7 +444,7 @@ def test_summary_model_problem_unknown_model() -> None:
 
     problem = summary_model_problem("nope/unknown-model")
     assert problem is not None
-    assert "неизвестен" in problem
+    assert "неизвестна" in problem
 
 
 def test_summary_model_problem_narrow_context_for_high_threshold() -> None:

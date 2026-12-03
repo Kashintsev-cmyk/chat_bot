@@ -10,7 +10,6 @@ from chat_bot.models import MODEL_IDS, canonical_model_id, get_model
 
 DEFAULT_BASE_URL = "https://routerai.ru/api/v1"
 DEFAULT_MODEL = "anthropic/claude-sonnet-5.5"
-DEFAULT_SUMMARY_MODEL = "openai/gpt-6-luna"
 
 
 def web_search_engine_for_model(model_id: str) -> str | None:
@@ -70,7 +69,6 @@ class Settings:
     # задаётся явно: ProtectHome=read-only делает ~/.cache недоступным на запись.
     models_cache_dir: str = ""
     default_model: str = DEFAULT_MODEL
-    summary_model: str = DEFAULT_SUMMARY_MODEL
     # Общий операторский предел ответа для всех клиентов.
     # 0 — максимум выбранной модели; положительное значение — общий потолок.
     default_max_tokens: int = 0
@@ -132,7 +130,6 @@ class Settings:
             ),
             models_cache_dir=source.get("MODELS_CACHE_DIR", "").strip(),
             default_model=_parse_model(source, "DEFAULT_MODEL", DEFAULT_MODEL),
-            summary_model=_parse_model(source, "SUMMARY_MODEL", DEFAULT_SUMMARY_MODEL),
             default_max_tokens=max_tokens,
             default_compression_on=compression not in ("0", "false", "no", "off"),
             web_search_max_results=_parse_positive_int(

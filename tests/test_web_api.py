@@ -360,6 +360,20 @@ def test_model_list_requires_login() -> None:
     assert response.status_code == 401
 
 
+def test_model_list_includes_economic_compression_budgets() -> None:
+    client = _client()
+    _login(client)
+
+    response = client.get("/api/models")
+
+    assert response.status_code == 200
+    budgets = {
+        model["id"]: model["compression_budget"] for model in response.json()["models"]
+    }
+    assert budgets["anthropic/claude-haiku-5.5"] == 80_000
+    assert budgets["openai/gpt-6-luna"] == 250_000
+
+
 def test_web_can_select_model() -> None:
     client = _client()
     _login(client)

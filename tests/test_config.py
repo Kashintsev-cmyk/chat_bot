@@ -20,7 +20,6 @@ def test_defaults() -> None:
     assert settings.routerai_api_key == "key"
     assert settings.routerai_base_url == DEFAULT_BASE_URL
     assert settings.default_model == DEFAULT_MODEL
-    assert settings.summary_model == "openai/gpt-6-luna"
     assert settings.max_history == 0
     assert settings.allowed_user_ids == frozenset()
 
@@ -30,11 +29,9 @@ def test_legacy_model_ids_are_canonicalized_from_env() -> None:
         {
             **BASE_ENV,
             "DEFAULT_MODEL": "openai/gpt-6-luna-pro",
-            "SUMMARY_MODEL": "openai/gpt-6.1-terra-pro",
         }
     )
     assert settings.default_model == "openai/gpt-6-luna"
-    assert settings.summary_model == "openai/gpt-6.1-terra"
 
 
 def test_missing_required_vars() -> None:
@@ -86,10 +83,9 @@ def test_compression_defaults_and_toggle() -> None:
     assert off.default_compression_on is False
 
 
-def test_summary_model_must_be_in_catalog() -> None:
-    env = {**BASE_ENV, "SUMMARY_MODEL": "openai/gpt-4o"}
-    with pytest.raises(ValueError, match="SUMMARY_MODEL"):
-        Settings.from_env(env)
+def test_legacy_summary_model_env_is_ignored() -> None:
+    settings = Settings.from_env({**BASE_ENV, "SUMMARY_MODEL": "openai/gpt-4o"})
+    assert not hasattr(settings, "summary_model")
 
 
 def test_session_db_defaults_to_empty() -> None:
