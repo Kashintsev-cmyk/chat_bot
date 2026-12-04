@@ -449,7 +449,7 @@ def test_web_upload_rejects_file_over_limit() -> None:
 
     response = client.post(
         "/api/chat/upload",
-        files=[("files", ("large.txt", b"x" * 10_000_001, "text/plain"))],
+        files=[("files", ("large.txt", b"x" * 32_000_001, "text/plain"))],
         headers={"Origin": EXPECTED_ORIGIN, "X-CSRF-Token": csrf},
     )
 

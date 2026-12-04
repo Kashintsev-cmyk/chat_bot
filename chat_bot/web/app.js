@@ -512,7 +512,7 @@ const conversation = $(".conversation");
 const dropOverlay = $("#drop-overlay");
 
 const WEB_MESSAGE_MAX_LENGTH = 8_192;
-const WEB_UPLOAD_MAX_BYTES = 10_000_000;
+const WEB_UPLOAD_MAX_BYTES = 32_000_000;
 const WEB_UPLOAD_MAX_FILES = 10;
 
 $("#attach-button").addEventListener("click", () => fileInput.click());

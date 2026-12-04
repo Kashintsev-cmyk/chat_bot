@@ -130,6 +130,12 @@ def test_size_error_boundary() -> None:
     assert size_error(None) is None
 
 
+def test_max_image_bytes_is_20_mb() -> None:
+    # Лимит изображения в RouterAI: 20 МБ (Files API, раздел «Лимиты запроса»).
+    assert MAX_IMAGE_BYTES == 20_000_000
+    assert "20 МБ" in (size_error(MAX_IMAGE_BYTES + 1) or "")
+
+
 # ---------- data-URL ----------
 
 

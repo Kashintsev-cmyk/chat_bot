@@ -48,6 +48,8 @@ SESSION_COOKIE = "chat_web_session"
 CSRF_COOKIE = "chat_web_csrf"
 SESSION_MAX_AGE = 7 * 24 * 60 * 60
 EXPECTED_ORIGIN = "https://chat.free-example.online"
+# Общий лимит вложений за запрос: RouterAI принимает до 32 МБ на все файлы.
+MAX_TOTAL_ATTACHMENT_BYTES = 32_000_000
 
 
 class TelegramLogin(BaseModel):
@@ -536,12 +538,12 @@ def create_web_app(settings: Settings, bot_app: BotApp) -> FastAPI:
 
         for upload in files:
             filename = upload.filename or "upload"
-            data = await upload.read(10_000_001 - total_bytes)
+            data = await upload.read(MAX_TOTAL_ATTACHMENT_BYTES + 1 - total_bytes)
             total_bytes += len(data)
-            if total_bytes > 10_000_000:
+            if total_bytes > MAX_TOTAL_ATTACHMENT_BYTES:
                 raise HTTPException(
                     status_code=413,
-                    detail="Общий размер файлов превышает 10 МБ.",
+                    detail="Общий размер файлов превышает 32 МБ.",
                 )
             if not data:
                 raise HTTPException(
@@ -554,7 +556,10 @@ def create_web_app(settings: Settings, bot_app: BotApp) -> FastAPI:
                 if len(data) > MAX_IMAGE_BYTES:
                     raise HTTPException(
                         status_code=413,
-                        detail=f"Изображение «{filename}» больше 2 МБ.",
+                        detail=(
+                            f"Изображение «{filename}» больше "
+                            f"{MAX_IMAGE_BYTES // 1_000_000} МБ."
+                        ),
                     )
                 if model is None or not model.capabilities.vision:
                     raise HTTPException(

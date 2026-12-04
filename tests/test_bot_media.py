@@ -12,6 +12,7 @@ import pytest
 
 from chat_bot.bot import DEFAULT_IMAGE_PROMPT, BotApp
 from chat_bot.config import Settings
+from chat_bot.images import MAX_IMAGE_BYTES
 from chat_bot.llm import Completion, LLMError
 from chat_bot.models import get_model
 from chat_bot.settings import UserSettings
@@ -207,7 +208,9 @@ async def test_photo_too_large_rejected_before_download() -> None:
     llm = FakeLLM()
     app, _ = _app(llm)
     bot = FakeBot(_png())
-    big = SimpleNamespace(file_id="f", width=800, height=600, file_size=5_000_000)
+    big = SimpleNamespace(
+        file_id="f", width=800, height=600, file_size=MAX_IMAGE_BYTES + 1
+    )
     msg = FakeMessage(photo=[big], bot=bot)
 
     await app._on_media(msg)  # type: ignore[arg-type]
