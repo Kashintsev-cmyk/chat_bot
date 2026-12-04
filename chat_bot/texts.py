@@ -88,7 +88,8 @@ def about_text() -> str:
         "бот предложит переключиться.",
         "",
         "📄 <b>Документы</b> — PDF, DOCX, XLSX, PPTX и текстовые форматы "
-        "(Markdown, TXT, JSON, CSV, XML, HTML, YAML, код). До 10 МБ.",
+        "(Markdown, TXT, JSON, CSV, XML, HTML, YAML, код). До 25 МБ на документ, "
+        "до 32 МБ на все вложения сообщения.",
         "",
         "⚙️ <b>Настройки на каждого пользователя</b> — модель, reasoning "
         "effort, verbosity, лимит токенов, сжатие истории, свой system prompt.",

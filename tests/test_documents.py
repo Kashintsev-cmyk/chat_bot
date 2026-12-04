@@ -91,7 +91,7 @@ def test_reject_invalid_pdf_and_office_signature() -> None:
 
 
 def test_reject_size_above_limit_and_empty_text() -> None:
-    with pytest.raises(DocumentError, match="10 МБ"):
+    with pytest.raises(DocumentError, match="25 МБ"):
         prepare_document("large.txt", b"x" * (MAX_DOCUMENT_BYTES + 1))
     with pytest.raises(DocumentError, match="пустой"):
         prepare_document("empty.md", b" \n")
@@ -100,7 +100,7 @@ def test_reject_size_above_limit_and_empty_text() -> None:
 def test_attachment_validation_uses_filename_and_size() -> None:
     assert document_attachment_error("notes.md", 100) is None
     assert "не поддерживается" in (document_attachment_error("archive.zip", 100) or "")
-    assert "10 МБ" in (
+    assert "25 МБ" in (
         document_attachment_error("big.pdf", MAX_DOCUMENT_BYTES + 1) or ""
     )
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hmac
 import json
+import logging
 import secrets
 import time
 from datetime import UTC, datetime
@@ -27,14 +28,23 @@ from fastapi.responses import FileResponse
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 from pydantic import BaseModel, Field
 
+from chat_bot.attachment_policy import (
+    MAX_FILES_PER_REQUEST,
+    MAX_IMAGE_BYTES,
+    MAX_TOTAL_ATTACHMENT_BYTES,
+    megabytes,
+)
+from chat_bot.attachment_policy import public_config as public_config_policy
 from chat_bot.documents import (
     DocumentError,
+    PreparedDocument,
+    document_file_part,
     format_text_document,
     pdf_file_part,
     prepare_document,
 )
 from chat_bot.export import render_session_markdown, session_filename
-from chat_bot.images import MAX_IMAGE_BYTES, sniff_mime, to_data_url
+from chat_bot.images import sniff_mime, to_data_url
 from chat_bot.models import get_model
 from chat_bot.pricing import compression_budget
 from chat_bot.state import DELETE_LAST, DELETE_NOT_FOUND
@@ -48,8 +58,10 @@ SESSION_COOKIE = "chat_web_session"
 CSRF_COOKIE = "chat_web_csrf"
 SESSION_MAX_AGE = 7 * 24 * 60 * 60
 EXPECTED_ORIGIN = "https://chat.free-example.online"
-# Общий лимит вложений за запрос: RouterAI принимает до 32 МБ на все файлы.
-MAX_TOTAL_ATTACHMENT_BYTES = 32_000_000
+WEB_UNSUPPORTED_TEXT = (
+    "Поддерживаются изображения, PDF, Office (DOCX, XLSX, PPTX), TXT и MD."
+)
+logger = logging.getLogger(__name__)
 
 
 class TelegramLogin(BaseModel):
@@ -310,8 +322,8 @@ def create_web_app(settings: Settings, bot_app: BotApp) -> FastAPI:
         return {"enabled": session.settings.web_search}
 
     @app.get("/api/config")
-    async def public_config() -> dict[str, str]:
-        return {"bot_username": settings.web_bot_username}
+    async def public_config() -> dict[str, Any]:
+        return {"bot_username": settings.web_bot_username, **public_config_policy()}
 
     @app.get("/api/history")
     async def history(request: Request) -> dict[str, Any]:
@@ -521,10 +533,10 @@ def create_web_app(settings: Settings, bot_app: BotApp) -> FastAPI:
         check_origin(request)
         check_csrf(request)
 
-        if not files or len(files) > 10:
+        if not files or len(files) > MAX_FILES_PER_REQUEST:
             raise HTTPException(
                 status_code=422,
-                detail="Выберите от 1 до 10 файлов.",
+                detail=f"Выберите от 1 до {MAX_FILES_PER_REQUEST} файлов.",
             )
 
         await bot_app.store.ensure_loaded(user_id)
@@ -534,6 +546,7 @@ def create_web_app(settings: Settings, bot_app: BotApp) -> FastAPI:
         images: list[str] = []
         file_parts: list[dict[str, object]] = []
         text_parts: list[str] = []
+        office_documents: list[PreparedDocument] = []
         total_bytes = 0
 
         for upload in files:
@@ -543,7 +556,10 @@ def create_web_app(settings: Settings, bot_app: BotApp) -> FastAPI:
             if total_bytes > MAX_TOTAL_ATTACHMENT_BYTES:
                 raise HTTPException(
                     status_code=413,
-                    detail="Общий размер файлов превышает 32 МБ.",
+                    detail=(
+                        "Общий размер файлов превышает "
+                        f"{megabytes(MAX_TOTAL_ATTACHMENT_BYTES)}."
+                    ),
                 )
             if not data:
                 raise HTTPException(
@@ -558,7 +574,7 @@ def create_web_app(settings: Settings, bot_app: BotApp) -> FastAPI:
                         status_code=413,
                         detail=(
                             f"Изображение «{filename}» больше "
-                            f"{MAX_IMAGE_BYTES // 1_000_000} МБ."
+                            f"{megabytes(MAX_IMAGE_BYTES)}."
                         ),
                     )
                 if model is None or not model.capabilities.vision:
@@ -576,11 +592,17 @@ def create_web_app(settings: Settings, bot_app: BotApp) -> FastAPI:
                 raise HTTPException(status_code=422, detail=str(exc)) from None
 
             if document.is_office:
-                raise HTTPException(
-                    status_code=422,
-                    detail="Поддерживаются изображения, PDF, TXT и MD.",
-                )
-            if document.text is not None:
+                if model is None or not model.capabilities.file_input:
+                    raise HTTPException(
+                        status_code=422,
+                        detail=(
+                            "Эта модель не принимает документы Office. Выберите "
+                            "модель с поддержкой файлов."
+                        ),
+                    )
+                office_documents.append(document)
+                text_parts.append(f"Документ Office: {document.filename}")
+            elif document.text is not None:
                 text_parts.append(
                     format_text_document(document.filename, document.text)
                 )
@@ -590,19 +612,33 @@ def create_web_app(settings: Settings, bot_app: BotApp) -> FastAPI:
             else:
                 raise HTTPException(
                     status_code=422,
-                    detail="Поддерживаются изображения, PDF, TXT и MD.",
+                    detail=WEB_UNSUPPORTED_TEXT,
                 )
 
         prompt = message_text.strip()
-        attachment_notes = "\\n".join(text_parts)
+        attachment_notes = "\n".join(text_parts)
         if prompt and attachment_notes:
-            prompt = f"{prompt}\\n\\n{attachment_notes}"
+            prompt = f"{prompt}\n\n{attachment_notes}"
         elif attachment_notes:
-            prompt = f"Проанализируй приложенные материалы.\\n\\n{attachment_notes}"
+            prompt = f"Проанализируй приложенные материалы.\n\n{attachment_notes}"
         else:
             prompt = prompt or "Проанализируй приложенные изображения."
 
+        uploaded_ids: list[str] = []
         try:
+            for document in office_documents:
+                try:
+                    file_id = await bot_app.llm.upload_file(
+                        document.filename, document.data, document.mime_type
+                    )
+                except Exception:
+                    logger.exception("не удалось загрузить документ в RouterAI")
+                    raise HTTPException(
+                        status_code=502,
+                        detail="Не удалось передать документ в RouterAI. Попробуйте позже.",
+                    ) from None
+                uploaded_ids.append(file_id)
+                file_parts.append(document_file_part(file_id))
             completion = await bot_app._chat(
                 _WebMessage(user_id),  # type: ignore[arg-type]
                 session,
@@ -613,13 +649,20 @@ def create_web_app(settings: Settings, bot_app: BotApp) -> FastAPI:
                 return_completion=True,
             )
         finally:
+            for file_id in uploaded_ids:
+                try:
+                    await bot_app.llm.delete_file(file_id)
+                except Exception:
+                    logger.warning(
+                        "не удалось удалить временный файл RouterAI", exc_info=True
+                    )
             if file_parts:
                 async with session.lock:
                     for history_message in session.history:
                         if history_message.file_parts is file_parts:
                             history_message.file_parts = []
                             history_message.content += (
-                                "\\n[PDF-файлы были приложены только "
+                                "\n[документы были приложены только "
                                 "к предыдущему запросу]"
                             )
                             await bot_app.store.save(user_id, session)

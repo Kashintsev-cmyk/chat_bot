@@ -9,6 +9,7 @@ from typing import Any
 
 from fastapi.testclient import TestClient
 
+from chat_bot.attachment_policy import MAX_IMAGE_BYTES
 from chat_bot.bot import BotApp
 from chat_bot.config import Settings
 from chat_bot.llm import Completion
@@ -24,9 +25,18 @@ MODEL = "anthropic/claude-sonnet-5.5"
 class FakeLLM:
     def __init__(self, text: str) -> None:
         self.text = text
+        self.uploads: list[tuple[str, bytes, str]] = []
+        self.deleted: list[str] = []
 
     async def complete(self, **kwargs: Any) -> Completion:
         return Completion(text=self.text)
+
+    async def upload_file(self, filename: str, data: bytes, mime_type: str) -> str:
+        self.uploads.append((filename, data, mime_type))
+        return f"file-{len(self.uploads)}"
+
+    async def delete_file(self, file_id: str) -> None:
+        self.deleted.append(file_id)
 
     async def close(self) -> None:
         return None
@@ -44,20 +54,24 @@ def _signed_login(user_id: int) -> dict[str, str | int]:
     return {**fields, "hash": signature}
 
 
-def _client(answer: str = "готово") -> TestClient:
+def _client(
+    answer: str = "готово",
+    llm: FakeLLM | None = None,
+    model: str = MODEL,
+) -> TestClient:
     settings = Settings(
         bot_token=BOT_TOKEN,
         routerai_api_key="test-key",
-        default_model=MODEL,
+        default_model=model,
         allowed_user_ids=frozenset({ALLOWED_UID}),
         web_bot_username="thisis_chat_bot",
         web_session_secret="test-web-session-secret",
     )
     store = SessionStore(
-        defaults=UserSettings(model=MODEL),
+        defaults=UserSettings(model=model),
         max_history=0,
     )
-    bot_app = BotApp(settings, store, FakeLLM(answer))  # type: ignore[arg-type]
+    bot_app = BotApp(settings, store, llm or FakeLLM(answer))  # type: ignore[arg-type]
     return TestClient(
         create_web_app(settings, bot_app),
         base_url="https://chat.free-example.online",
@@ -454,6 +468,86 @@ def test_web_upload_rejects_file_over_limit() -> None:
     )
 
     assert response.status_code == 413
+
+
+def _office_bytes() -> bytes:
+    import io
+    import zipfile
+
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr("[Content_Types].xml", "<Types/>")
+        archive.writestr("word/document.xml", "<document/>")
+    return buffer.getvalue()
+
+
+def test_web_upload_office_goes_through_files_api() -> None:
+    llm = FakeLLM("готово")
+    client = _client(llm=llm)
+    _login(client)
+    csrf = client.cookies.get(CSRF_COOKIE)
+    assert csrf
+    docx = _office_bytes()
+
+    response = client.post(
+        "/api/chat/upload",
+        data={"message_text": "сделай резюме"},
+        files=[
+            (
+                "files",
+                ("report.docx", docx, "application/octet-stream"),
+            )
+        ],
+        headers={"Origin": EXPECTED_ORIGIN, "X-CSRF-Token": csrf},
+    )
+
+    assert response.status_code == 200
+    assert llm.uploads == [("report.docx", docx, "application/zip")]
+    assert llm.deleted == ["file-1"]
+
+
+def test_web_upload_office_rejected_without_file_input() -> None:
+    llm = FakeLLM("готово")
+    client = _client(llm=llm, model="deepseek/deepseek-v4.1-flash-1017")
+    _login(client)
+    csrf = client.cookies.get(CSRF_COOKIE)
+    assert csrf
+
+    response = client.post(
+        "/api/chat/upload",
+        files=[
+            (
+                "files",
+                ("report.docx", _office_bytes(), "application/octet-stream"),
+            )
+        ],
+        headers={"Origin": EXPECTED_ORIGIN, "X-CSRF-Token": csrf},
+    )
+
+    assert response.status_code == 422
+    assert llm.uploads == []
+
+
+def test_public_config_exposes_attachment_policy() -> None:
+    client = _client()
+
+    body = client.get("/api/config").json()
+
+    assert body["bot_username"] == "thisis_chat_bot"
+    assert body["limits"] == {
+        "image_bytes": MAX_IMAGE_BYTES,
+        "image_body_bytes": 20_000_000,
+        "document_bytes": 25_000_000,
+        "total_bytes": 32_000_000,
+        "files": 10,
+        "inline_text_chars": 400_000,
+    }
+    assert MAX_IMAGE_BYTES < 20_000_000
+    accept = body["accept"].split(",")
+    assert ".docx" in accept
+    assert ".xlsx" in accept
+    assert ".pptx" in accept
+    assert "image/png" in accept
 
 
 def test_markdown_export_requires_login() -> None:

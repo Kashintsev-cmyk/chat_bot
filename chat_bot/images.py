@@ -11,9 +11,10 @@ import base64
 from collections.abc import Sequence
 from typing import Any
 
-# Потолок на размер картинки: base64 раздувает данные на треть, а история
-# хранится в памяти процесса.
-MAX_IMAGE_BYTES = 20_000_000
+# Лимит — в SSOT (attachment_policy); реэкспорт для существующих импортов.
+from chat_bot.attachment_policy import IMAGE_MIMES, MAX_IMAGE_BYTES, megabytes
+
+__all__ = ["MAX_IMAGE_BYTES"]
 
 # Telegram отдаёт снимок в нескольких разрешениях. Берём максимальный,
 # который не шире MAX_PHOTO_WIDTH: vision-моделям больше не нужно,
@@ -28,9 +29,7 @@ _MAGIC: tuple[tuple[bytes, str], ...] = (
     (b"GIF89a", "image/gif"),
 )
 
-SUPPORTED_MIMES: frozenset[str] = frozenset(
-    {"image/png", "image/jpeg", "image/webp", "image/gif"}
-)
+SUPPORTED_MIMES: frozenset[str] = IMAGE_MIMES
 
 NOT_IMAGE_TEXT = "Поддерживаются только изображения: PNG, JPEG, WebP, GIF."
 
@@ -75,8 +74,10 @@ def to_data_url(data: bytes, mime: str) -> str:
 def size_error(size: int | None) -> str | None:
     """Текст отказа, если файл заведомо больше лимита; иначе None."""
     if size is not None and size > MAX_IMAGE_BYTES:
-        limit = f"{MAX_IMAGE_BYTES // 1_000_000} МБ"
-        return f"Изображение больше {limit}. Уменьшите его и отправьте снова."
+        return (
+            f"Изображение больше {megabytes(MAX_IMAGE_BYTES)}. "
+            "Уменьшите его и отправьте снова."
+        )
     return None
 
 

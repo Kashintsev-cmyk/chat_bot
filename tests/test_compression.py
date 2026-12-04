@@ -42,6 +42,32 @@ def test_split_point_threshold_constant() -> None:
     assert split_point(_dialog(4)) is None
 
 
+def _history_with_document(doc_chars: int) -> list[Message]:
+    """Диалог из 10 сообщений, где первое пользовательское — большой документ."""
+    msgs = _dialog(5)
+    msgs[0] = Message(role="user", content="d" * doc_chars)
+    return msgs
+
+
+def test_large_text_document_triggers_compression_at_budget() -> None:
+    """Документ 150K символов ≈ 50K токенов по эвристике (len/3)."""
+    history = _history_with_document(150_000)
+    assert should_compress(history, budget=40_000) is True
+    assert should_compress(history, budget=60_000) is False
+
+
+def test_large_document_alone_does_not_compress_short_history() -> None:
+    """Один документ без достаточной истории не сжимается: сводить нечего."""
+    history = [Message(role="user", content="d" * 500_000)]
+    assert should_compress(history, budget=1_000) is False
+
+
+def test_document_at_25mb_exceeds_any_budget_below_it() -> None:
+    """Документ 25 МБ (≈8M токенов по эвристике) — триггер срабатывает."""
+    history = _history_with_document(25_000_000)
+    assert should_compress(history, budget=1_000_000) is True
+
+
 async def test_compress_summarizes_entire_history_without_raw_tail() -> None:
     history = _dialog(8)
     state = CompressionState()

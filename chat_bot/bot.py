@@ -26,6 +26,7 @@ from aiogram.types import (
 
 from chat_bot import history_archive, texts
 from chat_bot import keyboards as kb
+from chat_bot.attachment_policy import OFFICE_EXTENSIONS
 from chat_bot.compression import (
     MIN_TOTAL,
     compress,
@@ -670,7 +671,7 @@ class BotApp:
 
         model = get_model(session.settings.model)
         suffix = PurePosixPath((document.file_name or "").lower()).suffix
-        if suffix in {".docx", ".xlsx", ".pptx"} and (
+        if suffix in OFFICE_EXTENSIONS and (
             model is None or not model.capabilities.file_input
         ):
             await message.answer(

@@ -485,6 +485,7 @@ window.onTelegramAuth = async (user) => {
 async function init() {
   try {
     const config = await api("/api/config");
+    applyUploadConfig(config);
     const script = document.createElement("script");
     script.src = "https://telegram.org/js/telegram-widget.js?22";
     script.async = true;
@@ -512,8 +513,25 @@ const conversation = $(".conversation");
 const dropOverlay = $("#drop-overlay");
 
 const WEB_MESSAGE_MAX_LENGTH = 8_192;
-const WEB_UPLOAD_MAX_BYTES = 32_000_000;
-const WEB_UPLOAD_MAX_FILES = 10;
+// Значения приходят из /api/config (SSOT: chat_bot/attachment_policy.py).
+// Дефолты совпадают с сервером и нужны только до ответа конфига.
+let WEB_UPLOAD_MAX_BYTES = 32_000_000;
+let WEB_UPLOAD_MAX_FILES = 10;
+
+function formatMegabytes(bytes) {
+  return `${Math.round(bytes / 1_000_000)} МБ`;
+}
+
+function applyUploadConfig(config) {
+  const limits = config.limits || {};
+  if (limits.total_bytes) WEB_UPLOAD_MAX_BYTES = limits.total_bytes;
+  if (limits.files) WEB_UPLOAD_MAX_FILES = limits.files;
+  if (config.accept) fileInput.accept = config.accept;
+}
+
+function totalSizeError() {
+  return `Общий размер файлов не должен превышать ${formatMegabytes(WEB_UPLOAD_MAX_BYTES)}.`;
+}
 
 $("#attach-button").addEventListener("click", () => fileInput.click());
 
@@ -567,11 +585,11 @@ conversation.addEventListener("drop", (event) => {
   const droppedFiles = Array.from(event.dataTransfer.files || []);
   const files = [...Array.from(fileInput.files || []), ...droppedFiles];
   if (files.length > WEB_UPLOAD_MAX_FILES) {
-    $("#status").textContent = "Можно отправить не более 10 файлов за раз.";
+    $("#status").textContent = `Можно отправить не более ${WEB_UPLOAD_MAX_FILES} файлов за раз.`;
     return;
   }
   if (files.reduce((total, file) => total + file.size, 0) > WEB_UPLOAD_MAX_BYTES) {
-    $("#status").textContent = "Общий размер файлов не должен превышать 10 МБ.";
+    $("#status").textContent = totalSizeError();
     return;
   }
 
@@ -596,11 +614,11 @@ $("#chat-form").addEventListener("submit", async (event) => {
   }
 
   if (files.length > WEB_UPLOAD_MAX_FILES) {
-    $("#status").textContent = "Можно отправить не более 10 файлов за раз.";
+    $("#status").textContent = `Можно отправить не более ${WEB_UPLOAD_MAX_FILES} файлов за раз.`;
     return;
   }
   if (files.reduce((total, file) => total + file.size, 0) > WEB_UPLOAD_MAX_BYTES) {
-    $("#status").textContent = "Общий размер файлов не должен превышать 10 МБ.";
+    $("#status").textContent = totalSizeError();
     return;
   }
 

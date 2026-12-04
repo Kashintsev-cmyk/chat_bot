@@ -8,35 +8,33 @@ import zipfile
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 
-MAX_DOCUMENT_BYTES = 10_000_000
-
-TEXT_EXTENSIONS = frozenset(
-    {
-        ".txt",
-        ".md",
-        ".markdown",
-        ".json",
-        ".ndjson",
-        ".jsonl",
-        ".csv",
-        ".tsv",
-        ".xml",
-        ".html",
-        ".htm",
-        ".svg",
-        ".yaml",
-        ".yml",
-        ".py",
-        ".sql",
-        ".sh",
-    }
+from chat_bot.attachment_policy import (
+    DOCUMENT_EXTENSIONS,
+    MAX_DOCUMENT_BYTES,
+    MAX_INLINE_TEXT_CHARS,
+    TEXT_EXTENSIONS,
+    megabytes,
 )
+
 OFFICE_CONTENT = {
     ".docx": "word/document.xml",
     ".xlsx": "xl/workbook.xml",
     ".pptx": "ppt/presentation.xml",
 }
-DOCUMENT_EXTENSIONS = frozenset({".pdf", *TEXT_EXTENSIONS, *OFFICE_CONTENT})
+
+__all__ = [
+    "DOCUMENT_EXTENSIONS",
+    "MAX_DOCUMENT_BYTES",
+    "OFFICE_CONTENT",
+    "TEXT_EXTENSIONS",
+    "DocumentError",
+    "PreparedDocument",
+    "document_attachment_error",
+    "document_file_part",
+    "format_text_document",
+    "pdf_file_part",
+    "prepare_document",
+]
 
 
 def document_attachment_error(filename: str | None, size: int | None) -> str | None:
@@ -49,7 +47,10 @@ def document_attachment_error(filename: str | None, size: int | None) -> str | N
             "HTML, SVG, YAML и исходный код."
         )
     if size is not None and size > MAX_DOCUMENT_BYTES:
-        return "Документ больше 10 МБ. Уменьшите его и отправьте снова."
+        return (
+            f"Документ больше {megabytes(MAX_DOCUMENT_BYTES)}. "
+            "Уменьшите его и отправьте снова."
+        )
     return None
 
 
@@ -86,7 +87,10 @@ def prepare_document(filename: str | None, data: bytes) -> PreparedDocument:
     if not data:
         raise DocumentError("Документ пустой или не удалось его прочитать.")
     if len(data) > MAX_DOCUMENT_BYTES:
-        raise DocumentError("Документ больше 10 МБ. Уменьшите его и отправьте снова.")
+        raise DocumentError(
+            f"Документ больше {megabytes(MAX_DOCUMENT_BYTES)}. "
+            "Уменьшите его и отправьте снова."
+        )
 
     if suffix == ".pdf":
         if not data.startswith(b"%PDF-"):
@@ -115,6 +119,12 @@ def prepare_document(filename: str | None, data: bytes) -> PreparedDocument:
         ) from exc
     if not text.strip():
         raise DocumentError("Текстовый документ пустой.")
+    # Текст уходит в промпт целиком и не подрезается сжатием истории.
+    if len(text) > MAX_INLINE_TEXT_CHARS:
+        raise DocumentError(
+            f"Текст длиннее {MAX_INLINE_TEXT_CHARS // 1000} тыс. символов. "
+            "Сократите файл или разбейте его на части."
+        )
     return PreparedDocument(safe_name, data, text=text, mime_type="text/plain")
 
 
