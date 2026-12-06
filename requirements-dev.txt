@@ -53,7 +53,7 @@ defusedxml==0.7.1
     # via py-serializable
 fastapi==0.165.0
     # via -r requirements.in
-filelock==4.2.12
+filelock==4.3.0
     # via cachecontrol
 frozenlist==1.8.0
     # via
