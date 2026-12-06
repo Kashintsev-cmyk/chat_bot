@@ -9,7 +9,7 @@ import logging
 import re
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import Any
 
 import uvicorn
@@ -26,7 +26,11 @@ from aiogram.types import (
 
 from chat_bot import history_archive, texts
 from chat_bot import keyboards as kb
-from chat_bot.attachment_policy import OFFICE_EXTENSIONS
+from chat_bot.attachment_policy import (
+    MAX_FILES_PER_REQUEST,
+    MAX_IMAGE_BYTES,
+    MAX_TOTAL_ATTACHMENT_BYTES,
+)
 from chat_bot.compression import (
     MIN_TOTAL,
     compress,
@@ -37,9 +41,7 @@ from chat_bot.config import Settings, web_search_engine_for_model
 from chat_bot.documents import (
     DocumentError,
     document_attachment_error,
-    document_file_part,
     format_text_document,
-    pdf_file_part,
     prepare_document,
 )
 from chat_bot.export import render_session_markdown, session_filename
@@ -49,7 +51,6 @@ from chat_bot.images import (
     attachment_error,
     pick_photo_size,
     sniff_mime,
-    to_data_url,
 )
 from chat_bot.llm import Completion, ContextLengthError, LLMClient
 from chat_bot.llm_retry import complete_with_ptl_retry
@@ -67,6 +68,7 @@ from chat_bot.state import (
     clean_session_name,
 )
 from chat_bot.storage import SessionStorage
+from chat_bot.temporary_files import uploaded_file_parts
 from chat_bot.web_api import create_web_app
 
 logger = logging.getLogger(__name__)
@@ -102,7 +104,7 @@ class _AlbumBuffer:
     """Накопитель элементов одного альбома."""
 
     chat_id: int
-    images: list[str] = field(default_factory=list)
+    images: list[tuple[bytes, str]] = field(default_factory=list)
     caption: str = ""
     # Последнее сообщение альбома: с него отвечаем пользователю.
     message: Any = None
@@ -132,6 +134,17 @@ def album_prompt(count: int) -> str:
         f"Посмотри на {count} изображений и учти их все в задаче. "
         f"Если они относятся к одной проблеме — опиши общее и различия."
     )
+
+
+def _image_filename(mime: str) -> str:
+    """Безопасное имя временного изображения для Files API."""
+    extensions = {
+        "image/png": "png",
+        "image/jpeg": "jpg",
+        "image/webp": "webp",
+        "image/gif": "gif",
+    }
+    return f"image.{extensions[mime]}"
 
 
 # Теги, которые порождает рендерер (formatting.py) и понимает Telegram.
@@ -565,10 +578,10 @@ class BotApp:
                 )
                 return
             if await self._collect_album_item(album_key, message, images, session):
-                return  # запрос запустит дебаунс-таймер
+                return
             await message.answer(
-                f"⚠️ В альбоме больше {_ALBUM_MAX_ITEMS} файлов — лишние "
-                f"пропущены. Отправьте остальные отдельным сообщением."
+                "⚠️ Альбом превышает лимит файлов или общий размер 32 МБ. "
+                "Отправьте лишние изображения отдельно."
             )
             return
 
@@ -583,34 +596,34 @@ class BotApp:
             return
         await footer.delete()
 
-        caption = (message.caption or "").strip()
-        await self._chat(
+        await self._send_temp_files(
             message,
             session,
-            caption or DEFAULT_IMAGE_PROMPT,
-            images=images,
-            history_before=before,
+            [(_image_filename(mime), data, mime) for data, mime in images],
+            (message.caption or "").strip() or DEFAULT_IMAGE_PROMPT,
+            before,
         )
 
     async def _collect_album_item(
         self,
         key: str,
         message: Message,
-        images: list[str],
+        images: list[tuple[bytes, str]],
         session: Session,
     ) -> bool:
-        """Добавить элемент в альбом и (пере)запустить дебаунс.
-
-        Возвращает False, если лимит альбома исчерпан: вызывающий сам скажет
-        пользователю, что элемент отброшен (молча терять вложения нельзя).
-        """
+        """Добавить изображение в альбом, не превышая лимит запроса."""
         buf = _albums.get(key)
         if buf is None:
             buf = _AlbumBuffer(chat_id=_chat_id(message) or 0)
             _albums[key] = buf
-        if buf.total >= _ALBUM_MAX_ITEMS:
+        image_bytes = sum(len(data) for data, _ in buf.images)
+        incoming_bytes = sum(len(data) for data, _ in images)
+        if (
+            buf.total + len(images) > min(_ALBUM_MAX_ITEMS, MAX_FILES_PER_REQUEST)
+            or image_bytes + incoming_bytes > MAX_TOTAL_ATTACHMENT_BYTES
+        ):
             return False
-        buf.images.append(images[0])
+        buf.images.extend(images)
         caption = (message.caption or "").strip()
         if caption and not buf.caption:
             buf.caption = caption
@@ -618,7 +631,6 @@ class BotApp:
         if buf.timer is not None:
             buf.timer.cancel()
         buf.timer = asyncio.create_task(self._album_debounce(key, session))
-
         return True
 
     async def _album_debounce(self, key: str, session: Session) -> None:
@@ -642,12 +654,12 @@ class BotApp:
             return
         before = len(session.history)
         session.pending_input = None
-        await self._chat(
+        await self._send_temp_files(
             buf.message,
             session,
+            [(_image_filename(mime), data, mime) for data, mime in buf.images],
             buf.caption or album_prompt(buf.total),
-            images=list(buf.images),
-            history_before=before,
+            before,
         )
 
     async def _on_document(self, message: Message) -> None:
@@ -669,17 +681,6 @@ class BotApp:
             await message.answer(error)
             return
 
-        model = get_model(session.settings.model)
-        suffix = PurePosixPath((document.file_name or "").lower()).suffix
-        if suffix in OFFICE_EXTENSIONS and (
-            model is None or not model.capabilities.file_input
-        ):
-            await message.answer(
-                "Эта модель не принимает документы Office. Выберите модель с "
-                "поддержкой файлов (Claude Haiku/Sonnet/Opus 5.5 или GPT-6.x)."
-            )
-            return
-
         footer = await message.answer("📄 Читаю документ…")
         try:
             buffer = await message.bot.download(document)  # type: ignore[union-attr]
@@ -697,64 +698,68 @@ class BotApp:
             return
 
         caption = (message.caption or "").strip()
-        file_parts: list[dict[str, object]] = []
-        file_id: str | None = None
         if prepared.text is not None:
             prompt = format_text_document(prepared.filename, prepared.text)
             text = f"{caption}\n\n{prompt}" if caption else prompt
-        elif prepared.is_pdf:
-            text = (
-                caption
-                or f"Проанализируй приложенный PDF-документ «{prepared.filename}»."
-            )
-            file_parts.append(pdf_file_part(prepared))
-        else:
-            text = (
-                caption or f"Проанализируй приложенный документ «{prepared.filename}»."
-            )
-            try:
-                file_id = await self.llm.upload_file(
-                    prepared.filename, prepared.data, prepared.mime_type
-                )
-            except Exception:
-                logger.exception("не удалось загрузить документ в RouterAI")
-                await footer.edit_text(
-                    "Не удалось передать документ в RouterAI. Попробуйте позже."
-                )
-                return
-            file_parts.append(document_file_part(file_id))
+            before = len(session.history)
+            session.pending_input = None
+            await footer.delete()
+            await self._chat(message, session, text, history_before=before)
+            return
 
+        text = caption or f"Проанализируй приложенный документ «{prepared.filename}»."
         before = len(session.history)
         session.pending_input = None
         await footer.delete()
         try:
-            await self._chat(
+            await self._send_temp_files(
                 message,
                 session,
+                [(prepared.filename, prepared.data, prepared.mime_type)],
                 text,
-                file_parts=file_parts,
-                history_before=before,
+                before,
             )
+        except Exception:
+            logger.exception("не удалось передать документ в RouterAI")
+            await message.answer(
+                "Не удалось передать документ в RouterAI. Попробуйте позже."
+            )
+
+    async def _send_temp_files(
+        self,
+        message: Message,
+        session: Session,
+        files: list[tuple[str, bytes, str]],
+        text: str,
+        history_before: int,
+    ) -> None:
+        """Upload request attachments temporarily and remove them from history."""
+        file_parts: list[dict[str, object]] = []
+        try:
+            async with uploaded_file_parts(self.llm, files) as file_parts:
+                await self._chat(
+                    message,
+                    session,
+                    text,
+                    history_before=history_before,
+                    file_parts=file_parts,
+                )
         finally:
             async with session.lock:
                 for history_message in session.history:
                     if history_message.file_parts is file_parts:
                         history_message.file_parts = []
-                        note = "[документ был приложен только к предыдущему запросу]"
                         history_message.content = (
-                            f"{history_message.content}\n{note}".strip()
-                        )
+                            f"{history_message.content}\n"
+                            "[вложения были приложены только к предыдущему запросу]"
+                        ).strip()
+                        chat_id = _chat_id(message)
+                        if chat_id is not None:
+                            await self.store.save(chat_id, session)
                         break
-            if file_id is not None:
-                try:
-                    await self.llm.delete_file(file_id)
-                except Exception:
-                    logger.warning(
-                        "не удалось удалить временный файл RouterAI", exc_info=True
-                    )
 
-    async def _load_images(self, message: Message) -> list[str]:
-        """Скачать вложение и превратить в data-URL. Пустой список — не вышло."""
+    async def _load_images(self, message: Message) -> list[tuple[bytes, str]]:
+        """Скачать и проверить изображения; в историю кладутся только file_id."""
         target = pick_photo_size(message.photo or []) or message.document
         if target is None:
             return []
@@ -770,7 +775,10 @@ class BotApp:
         if mime is None:
             logger.warning("неизвестная сигнатура файла, %d байт", len(data))
             return []
-        return [to_data_url(data, mime)]
+        if len(data) > MAX_IMAGE_BYTES:
+            logger.warning("изображение больше лимита: %d байт", len(data))
+            return []
+        return [(data, mime)]
 
     async def _chat(
         self,
@@ -1404,21 +1412,6 @@ def _strip_unusable_images(history: list[ChatMessage], model_id: str) -> None:
             note = f"[приложено изображений: {len(msg.images)}]"
             msg.content = f"{msg.content}\n{note}".strip() if msg.content else note
             msg.images = []
-        if (model is None or not model.capabilities.file_input) and msg.file_parts:
-            # Inline PDF поддерживается RouterAI и у моделей без file modality:
-            # прокси извлекает из него текст. file_id-части оставляем только
-            # для моделей, которым доступны файлы, загруженные через Files API.
-            unusable = [
-                part
-                for part in msg.file_parts
-                if isinstance(part.get("file"), dict) and "file_id" in part["file"]
-            ]
-            if unusable:
-                msg.file_parts = [
-                    part for part in msg.file_parts if part not in unusable
-                ]
-                note = "[ранее приложенный документ недоступен для этой модели]"
-                msg.content = f"{msg.content}\n{note}".strip() if msg.content else note
 
 
 def _rollback(session: Session, history_before: int | None) -> None:

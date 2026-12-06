@@ -38,16 +38,15 @@ from chat_bot.attachment_policy import public_config as public_config_policy
 from chat_bot.documents import (
     DocumentError,
     PreparedDocument,
-    document_file_part,
     format_text_document,
-    pdf_file_part,
     prepare_document,
 )
 from chat_bot.export import render_session_markdown, session_filename
-from chat_bot.images import sniff_mime, to_data_url
+from chat_bot.images import sniff_mime
 from chat_bot.models import get_model
 from chat_bot.pricing import compression_budget
 from chat_bot.state import DELETE_LAST, DELETE_NOT_FOUND
+from chat_bot.temporary_files import uploaded_file_parts
 from chat_bot.web_auth import verify_telegram_login
 
 if TYPE_CHECKING:
@@ -543,10 +542,8 @@ def create_web_app(settings: Settings, bot_app: BotApp) -> FastAPI:
         session = bot_app.store.get(user_id)
         model = get_model(session.settings.model)
 
-        images: list[str] = []
-        file_parts: list[dict[str, object]] = []
+        uploaded_documents: list[PreparedDocument] = []
         text_parts: list[str] = []
-        office_documents: list[PreparedDocument] = []
         total_bytes = 0
 
         for upload in files:
@@ -582,7 +579,9 @@ def create_web_app(settings: Settings, bot_app: BotApp) -> FastAPI:
                         status_code=422,
                         detail="Текущая модель не поддерживает изображения.",
                     )
-                images.append(to_data_url(data, image_mime))
+                uploaded_documents.append(
+                    PreparedDocument(filename, data, mime_type=image_mime)
+                )
                 text_parts.append(f"Изображение: {filename}")
                 continue
 
@@ -592,22 +591,14 @@ def create_web_app(settings: Settings, bot_app: BotApp) -> FastAPI:
                 raise HTTPException(status_code=422, detail=str(exc)) from None
 
             if document.is_office:
-                if model is None or not model.capabilities.file_input:
-                    raise HTTPException(
-                        status_code=422,
-                        detail=(
-                            "Эта модель не принимает документы Office. Выберите "
-                            "модель с поддержкой файлов."
-                        ),
-                    )
-                office_documents.append(document)
+                uploaded_documents.append(document)
                 text_parts.append(f"Документ Office: {document.filename}")
             elif document.text is not None:
                 text_parts.append(
                     format_text_document(document.filename, document.text)
                 )
             elif document.is_pdf:
-                file_parts.append(pdf_file_part(document))
+                uploaded_documents.append(document)
                 text_parts.append(f"PDF-документ: {document.filename}")
             else:
                 raise HTTPException(
@@ -624,47 +615,35 @@ def create_web_app(settings: Settings, bot_app: BotApp) -> FastAPI:
         else:
             prompt = prompt or "Проанализируй приложенные изображения."
 
-        uploaded_ids: list[str] = []
+        uploaded_files = [
+            (document.filename, document.data, document.mime_type)
+            for document in uploaded_documents
+        ]
         try:
-            for document in office_documents:
-                try:
-                    file_id = await bot_app.llm.upload_file(
-                        document.filename, document.data, document.mime_type
-                    )
-                except Exception:
-                    logger.exception("не удалось загрузить документ в RouterAI")
-                    raise HTTPException(
-                        status_code=502,
-                        detail="Не удалось передать документ в RouterAI. Попробуйте позже.",
-                    ) from None
-                uploaded_ids.append(file_id)
-                file_parts.append(document_file_part(file_id))
-            completion = await bot_app._chat(
-                _WebMessage(user_id),  # type: ignore[arg-type]
-                session,
-                prompt,
-                images=images or None,
-                file_parts=file_parts or None,
-                history_before=len(session.history),
-                return_completion=True,
-            )
+            async with uploaded_file_parts(bot_app.llm, uploaded_files) as file_parts:
+                completion = await bot_app._chat(
+                    _WebMessage(user_id),  # type: ignore[arg-type]
+                    session,
+                    prompt,
+                    file_parts=file_parts or None,
+                    history_before=len(session.history),
+                    return_completion=True,
+                )
+        except Exception as exc:
+            if isinstance(exc, HTTPException):
+                raise
+            logger.exception("не удалось передать вложения в RouterAI")
+            raise HTTPException(
+                status_code=502,
+                detail="Не удалось передать файлы в RouterAI. Попробуйте позже.",
+            ) from None
         finally:
-            for file_id in uploaded_ids:
-                try:
-                    await bot_app.llm.delete_file(file_id)
-                except Exception:
-                    logger.warning(
-                        "не удалось удалить временный файл RouterAI", exc_info=True
-                    )
-            if file_parts:
+            if uploaded_documents:
                 async with session.lock:
                     for history_message in session.history:
-                        if history_message.file_parts is file_parts:
+                        if history_message.file_parts:
                             history_message.file_parts = []
-                            history_message.content += (
-                                "\n[документы были приложены только "
-                                "к предыдущему запросу]"
-                            )
+                            history_message.content += "\n[вложения были приложены только к предыдущему запросу]"
                             await bot_app.store.save(user_id, session)
                             break
 

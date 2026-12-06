@@ -1,9 +1,7 @@
 """SSOT для вложений: типы файлов и лимиты для Telegram-бота и веб-клиента.
 
-Лимиты — по документации RouterAI Files API:
-- изображение: тело запроса (base64) до 20 МБ, сырой файл до ~14.9 МБ;
-- документ, текст до 25 МБ;
-- все вложения одного запроса вместе до 32 МБ.
+Лимиты запросов к RouterAI: изображения до 20 МБ, документы и текст до 25 МБ,
+все вложения одного запроса вместе до 32 МБ и не более 20 файлов.
 
 Модуль не зависит от aiogram, FastAPI и других чатовых модулей: его можно
 импортировать откуда угодно без циклов.
@@ -13,14 +11,10 @@ from __future__ import annotations
 
 from typing import Any
 
-# Лимит изображения — на тело запроса (data-URL в image_url, base64 раздувает
-# сырой файл в 4/3). Сырой лимит выводим из него, с запасом на префикс data-URL.
-MAX_IMAGE_BODY_BYTES = 20_000_000
-DATA_URL_OVERHEAD_BYTES = 64
-MAX_IMAGE_BYTES = (MAX_IMAGE_BODY_BYTES - DATA_URL_OVERHEAD_BYTES) * 3 // 4
+MAX_IMAGE_BYTES = 20_000_000
 MAX_DOCUMENT_BYTES = 25_000_000
 MAX_TOTAL_ATTACHMENT_BYTES = 32_000_000
-MAX_FILES_PER_REQUEST = 10
+MAX_FILES_PER_REQUEST = 20
 # Текст вставляется в промпт целиком, поэтому лимит по символам, а не только
 # по байтам: 400K символов ≈ 130K токенов по эвристике len/3 (estimate_tokens).
 # Больший файл отказом, а не молчаливым раздуванием стоимости запроса.
@@ -90,7 +84,6 @@ def public_config() -> dict[str, Any]:
     return {
         "limits": {
             "image_bytes": MAX_IMAGE_BYTES,
-            "image_body_bytes": MAX_IMAGE_BODY_BYTES,
             "document_bytes": MAX_DOCUMENT_BYTES,
             "total_bytes": MAX_TOTAL_ATTACHMENT_BYTES,
             "files": MAX_FILES_PER_REQUEST,

@@ -87,11 +87,11 @@ async def test_collect_accumulates_images_in_one_buffer(
     key = bot_module._album_key(msg)
     assert key is not None
 
-    assert await app._collect_album_item(key, msg, ["data:image/png;base64,1"], session)
-    assert await app._collect_album_item(key, msg, ["data:image/png;base64,2"], session)
+    assert await app._collect_album_item(key, msg, [(b"image-1", "image/png")], session)
+    assert await app._collect_album_item(key, msg, [(b"image-2", "image/png")], session)
 
     buf = bot_module._albums[key]
-    assert buf.images == ["data:image/png;base64,1", "data:image/png;base64,2"]
+    assert buf.images == [(b"image-1", "image/png"), (b"image-2", "image/png")]
     assert buf.total == 2
 
 
@@ -102,10 +102,10 @@ async def test_collect_keeps_first_caption(monkeypatch: pytest.MonkeyPatch) -> N
     key = "42:g2"
 
     await app._collect_album_item(
-        key, _message(caption="первая"), ["data:image/png;base64,1"], session
+        key, _message(caption="первая"), [(b"image-1", "image/png")], session
     )
     await app._collect_album_item(
-        key, _message(caption="вторая"), ["data:image/png;base64,2"], session
+        key, _message(caption="вторая"), [(b"image-2", "image/png")], session
     )
 
     assert bot_module._albums[key].caption == "первая"
@@ -119,9 +119,15 @@ async def test_collect_rejects_beyond_limit(monkeypatch: pytest.MonkeyPatch) -> 
     session = _session()
     key = "42:g4"
 
-    assert await app._collect_album_item(key, _message(), ["d:1"], session)
-    assert await app._collect_album_item(key, _message(), ["d:2"], session)
-    assert not await app._collect_album_item(key, _message(), ["d:3"], session)
+    assert await app._collect_album_item(
+        key, _message(), [(b"1", "image/png")], session
+    )
+    assert await app._collect_album_item(
+        key, _message(), [(b"2", "image/png")], session
+    )
+    assert not await app._collect_album_item(
+        key, _message(), [(b"3", "image/png")], session
+    )
     assert bot_module._albums[key].total == 2
 
 
@@ -132,7 +138,7 @@ async def test_collect_starts_debounce_task(monkeypatch: pytest.MonkeyPatch) -> 
     session = _session()
     key = "42:g5"
 
-    await app._collect_album_item(key, _message(), ["d:1"], session)
+    await app._collect_album_item(key, _message(), [(b"image-1", "image/png")], session)
 
     timer = bot_module._albums[key].timer
     assert timer is not None
@@ -151,16 +157,30 @@ async def test_flush_sends_one_request_with_all_images(
     app = BotApp.__new__(BotApp)
     calls: list[dict[str, Any]] = []
 
-    async def fake_chat(message, session, text, **kwargs) -> None:
-        calls.append({"text": text, **kwargs})
+    async def fake_send_temp_files(
+        message, session, files, text, history_before
+    ) -> None:
+        calls.append(
+            {
+                "message": message,
+                "session": session,
+                "files": files,
+                "text": text,
+                "history_before": history_before,
+            }
+        )
 
-    monkeypatch.setattr(app, "_chat", fake_chat, raising=False)
+    monkeypatch.setattr(app, "_send_temp_files", fake_send_temp_files, raising=False)
     session = _session()
     key = "42:g6"
     msg = _message(media_group_id="g6")
     bot_module._albums[key] = bot_module._AlbumBuffer(
         chat_id=42,
-        images=["d:1", "d:2", "d:3"],
+        images=[
+            (b"image-1", "image/png"),
+            (b"image-2", "image/png"),
+            (b"image-3", "image/png"),
+        ],
         caption="",
         message=msg,
     )
@@ -168,7 +188,11 @@ async def test_flush_sends_one_request_with_all_images(
     await app._flush_album(key, session)
 
     assert len(calls) == 1, "альбом обязан уйти одной задачей"
-    assert calls[0]["images"] == ["d:1", "d:2", "d:3"]
+    assert calls[0]["files"] == [
+        ("image.png", b"image-1", "image/png"),
+        ("image.png", b"image-2", "image/png"),
+        ("image.png", b"image-3", "image/png"),
+    ]
     assert "3 изображений" in calls[0]["text"]
     assert key not in bot_module._albums, "буфер должен очиститься"
 
@@ -177,14 +201,16 @@ async def test_flush_uses_caption_as_question(monkeypatch: pytest.MonkeyPatch) -
     app = BotApp.__new__(BotApp)
     calls: list[dict[str, Any]] = []
 
-    async def fake_chat(message, session, text, **kwargs) -> None:
-        calls.append({"text": text, **kwargs})
+    async def fake_send_temp_files(
+        message, session, files, text, history_before
+    ) -> None:
+        calls.append({"text": text, "files": files, "history_before": history_before})
 
-    monkeypatch.setattr(app, "_chat", fake_chat, raising=False)
+    monkeypatch.setattr(app, "_send_temp_files", fake_send_temp_files, raising=False)
     key = "42:g7"
     bot_module._albums[key] = bot_module._AlbumBuffer(
         chat_id=42,
-        images=["d:1"],
+        images=[(b"image-1", "image/png")],
         caption="Найди ошибку",
         message=_message(media_group_id="g7"),
     )
@@ -201,10 +227,10 @@ async def test_flush_without_buffer_does_nothing(
     app = BotApp.__new__(BotApp)
     calls: list[Any] = []
 
-    async def fake_chat(*args, **kwargs) -> None:
+    async def fake_send_temp_files(*args, **kwargs) -> None:
         calls.append(args)
 
-    monkeypatch.setattr(app, "_chat", fake_chat, raising=False)
+    monkeypatch.setattr(app, "_send_temp_files", fake_send_temp_files, raising=False)
 
     await app._flush_album("42:nope", _session())
 

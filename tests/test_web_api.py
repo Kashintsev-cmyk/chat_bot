@@ -9,7 +9,13 @@ from typing import Any
 
 from fastapi.testclient import TestClient
 
-from chat_bot.attachment_policy import MAX_IMAGE_BYTES
+from chat_bot.attachment_policy import (
+    MAX_DOCUMENT_BYTES,
+    MAX_FILES_PER_REQUEST,
+    MAX_IMAGE_BYTES,
+    MAX_INLINE_TEXT_CHARS,
+    MAX_TOTAL_ATTACHMENT_BYTES,
+)
 from chat_bot.bot import BotApp
 from chat_bot.config import Settings
 from chat_bot.llm import Completion
@@ -506,26 +512,60 @@ def test_web_upload_office_goes_through_files_api() -> None:
     assert llm.deleted == ["file-1"]
 
 
-def test_web_upload_office_rejected_without_file_input() -> None:
+def test_web_upload_office_accepted_without_file_input() -> None:
     llm = FakeLLM("готово")
     client = _client(llm=llm, model="deepseek/deepseek-v4.1-flash-1017")
     _login(client)
     csrf = client.cookies.get(CSRF_COOKIE)
     assert csrf
+    docx = _office_bytes()
 
     response = client.post(
         "/api/chat/upload",
-        files=[
-            (
-                "files",
-                ("report.docx", _office_bytes(), "application/octet-stream"),
-            )
-        ],
+        files=[("files", ("report.docx", docx, "application/octet-stream"))],
+        headers={"Origin": EXPECTED_ORIGIN, "X-CSRF-Token": csrf},
+    )
+
+    assert response.status_code == 200
+    assert llm.uploads == [("report.docx", docx, "application/zip")]
+    assert llm.deleted == ["file-1"]
+
+
+def test_web_search_toggle_persists_for_supported_model() -> None:
+    client = _client()
+    _login(client)
+    csrf = client.cookies.get(CSRF_COOKIE)
+    assert csrf
+
+    response = client.post(
+        "/api/web-search",
+        json={"enabled": True},
+        headers={"Origin": EXPECTED_ORIGIN, "X-CSRF-Token": csrf},
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {"enabled": True}
+    history = client.get("/api/history")
+    assert history.status_code == 200
+    assert history.json()["web_search"] is True
+
+
+def test_web_search_toggle_rejected_for_unsupported_model() -> None:
+    client = _client(model="deepseek/deepseek-v4-pro-0813")
+    _login(client)
+    csrf = client.cookies.get(CSRF_COOKIE)
+    assert csrf
+
+    response = client.post(
+        "/api/web-search",
+        json={"enabled": True},
         headers={"Origin": EXPECTED_ORIGIN, "X-CSRF-Token": csrf},
     )
 
     assert response.status_code == 422
-    assert llm.uploads == []
+    history = client.get("/api/history")
+    assert history.status_code == 200
+    assert history.json()["web_search"] is False
 
 
 def test_public_config_exposes_attachment_policy() -> None:
@@ -536,13 +576,13 @@ def test_public_config_exposes_attachment_policy() -> None:
     assert body["bot_username"] == "thisis_chat_bot"
     assert body["limits"] == {
         "image_bytes": MAX_IMAGE_BYTES,
-        "image_body_bytes": 20_000_000,
-        "document_bytes": 25_000_000,
-        "total_bytes": 32_000_000,
-        "files": 10,
-        "inline_text_chars": 400_000,
+        "document_bytes": MAX_DOCUMENT_BYTES,
+        "total_bytes": MAX_TOTAL_ATTACHMENT_BYTES,
+        "files": MAX_FILES_PER_REQUEST,
+        "inline_text_chars": MAX_INLINE_TEXT_CHARS,
     }
-    assert MAX_IMAGE_BYTES < 20_000_000
+    assert MAX_IMAGE_BYTES == 20_000_000
+    assert MAX_FILES_PER_REQUEST == 20
     accept = body["accept"].split(",")
     assert ".docx" in accept
     assert ".xlsx" in accept

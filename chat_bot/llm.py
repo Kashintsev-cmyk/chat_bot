@@ -600,6 +600,7 @@ class LLMClient:
         result = await self._client.files.create(
             file=(filename, data, mime_type),
             purpose="user_data",
+            expires_after={"anchor": "created_at", "seconds": 86_400},
         )
         return result.id
 

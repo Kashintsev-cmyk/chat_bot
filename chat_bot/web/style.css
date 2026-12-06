@@ -219,6 +219,23 @@ button { color: inherit; }
 .message.assistant { align-self: flex-start; padding: 4px; }
 .message-label { color: var(--muted); font-size: 11px; margin-bottom: 5px; }
 .message-time { font-variant-numeric: tabular-nums; }
+.message-actions { display: flex; justify-content: flex-end; margin-top: 4px; }
+.message-copy {
+  padding: 4px 7px;
+  border: 0;
+  border-radius: 6px;
+  color: var(--muted);
+  background: transparent;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+.message-copy:hover,
+.message-copy:focus-visible {
+  color: #f1f3f8;
+  background: #303030;
+  outline: none;
+}
 .message.assistant .message-content { white-space: normal; }
 .message.assistant .md-p { margin: 0 0 0.7em; }
 .message.assistant .md-heading { font-weight: 600; margin: 0.8em 0 0.4em; }
@@ -240,6 +257,31 @@ button { color: inherit; }
   font-size: inherit;
 }
 .message.assistant a { color: inherit; text-decoration: underline; }
+
+.scroll-to-bottom {
+  position: fixed;
+  z-index: 4;
+  right: 24px;
+  bottom: calc(150px + env(safe-area-inset-bottom));
+  display: inline-flex;
+  width: 42px;
+  height: 42px;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid #454b59;
+  border-radius: 50%;
+  color: #f1f3f8;
+  background: #292e39;
+  box-shadow: 0 3px 12px #0006;
+  font-size: 23px;
+  cursor: pointer;
+}
+.scroll-to-bottom:hover,
+.scroll-to-bottom:focus-visible {
+  background: #3a4050;
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
 
 .status {
   flex: 0 0 auto;

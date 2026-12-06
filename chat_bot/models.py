@@ -13,7 +13,7 @@
 - DeepSeek Flash: text+image, без file и web, полный sampling.
 - OpenAI 5.5 / Claude 5.5: temperature/top_p не в supported_parameters
   (400 при не-дефолтном значении) — не передаём.
-- web_search: есть в pricing у всех, кроме DeepSeek. UI — P2 (tool-loop).
+- Веб-поиск RouterAI подключается плагином `web` через `extra_body`; доступен только моделям с `capabilities.web_search` и управляется из Telegram/Web UI.
 """
 
 from __future__ import annotations

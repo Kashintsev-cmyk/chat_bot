@@ -8,28 +8,26 @@ from pathlib import Path
 import pytest
 
 from chat_bot.attachment_policy import (
-    MAX_IMAGE_BODY_BYTES,
     MAX_IMAGE_BYTES,
     MAX_INLINE_TEXT_CHARS,
     accept_attribute,
     megabytes,
 )
 from chat_bot.documents import DocumentError, prepare_document
-from chat_bot.images import to_data_url
 
 INDEX_HTML = Path(__file__).resolve().parents[1] / "chat_bot" / "web" / "index.html"
 
 
-def test_image_body_limit_holds_for_largest_allowed_file() -> None:
-    body = to_data_url(b"\x00" * MAX_IMAGE_BYTES, "image/webp")
-    assert len(body) <= MAX_IMAGE_BODY_BYTES
-    assert len(body) > MAX_IMAGE_BODY_BYTES - 1_000
+def test_image_file_limit_is_20_mb() -> None:
+    # Изображения загружаются через RouterAI Files API, поэтому лимит
+    # применяется к исходному файлу, а не к раздувшемуся base64 data URL.
+    assert MAX_IMAGE_BYTES == 20_000_000
 
 
 def test_megabytes_rounds_down_to_tenth() -> None:
     assert megabytes(25_000_000) == "25 МБ"
     assert megabytes(32_000_000) == "32 МБ"
-    assert megabytes(MAX_IMAGE_BYTES) == "14.9 МБ"
+    assert megabytes(MAX_IMAGE_BYTES) == "20 МБ"
 
 
 def test_inline_text_at_limit_is_accepted() -> None:

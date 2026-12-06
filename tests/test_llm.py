@@ -301,3 +301,28 @@ def test_extract_sources_deduplicates_and_survives_missing():
     )
     assert _extract_sources(_response_with_annotations(None)) == ()
     assert _extract_sources(_response_with_annotations([])) == ()
+
+
+@pytest.mark.asyncio
+async def test_upload_file_sets_expiry() -> None:
+    from types import SimpleNamespace
+
+    from chat_bot.llm import LLMClient
+
+    captured = {}
+
+    class FakeFiles:
+        async def create(self, **kwargs):
+            captured.update(kwargs)
+            return SimpleNamespace(id="rai_file_test")
+
+    client = LLMClient.__new__(LLMClient)
+    client._client = SimpleNamespace(files=FakeFiles())
+
+    file_id = await client.upload_file("report.pdf", b"%PDF-test", "application/pdf")
+
+    assert file_id == "rai_file_test"
+    assert captured["expires_after"] == {
+        "anchor": "created_at",
+        "seconds": 86_400,
+    }

@@ -5,7 +5,19 @@ const loginView = $("#login-view");
 const chatView = $("#chat-view");
 const loginError = $("#login-error");
 const messageList = $("#messages");
+const scrollToBottomButton = $("#scroll-to-bottom");
 const input = $("#message-input");
+
+function updateScrollToBottomButton() {
+  const distance = messageList.scrollHeight - messageList.scrollTop
+    - messageList.clientHeight;
+  scrollToBottomButton.classList.toggle("hidden", distance <= 120);
+}
+
+messageList.addEventListener("scroll", updateScrollToBottomButton);
+scrollToBottomButton.addEventListener("click", () => {
+  messageList.scrollTo({ top: messageList.scrollHeight, behavior: "smooth" });
+});
 const sendButton = $("#send-button");
 let csrfToken = "";
 let webSearchEnabled = false;
@@ -253,7 +265,32 @@ function addMessage(role, text, createdAt = null) {
     content.textContent = text;
   }
 
-  item.append(label, content);
+  const actions = document.createElement("div");
+  actions.className = "message-actions";
+
+  const copy = document.createElement("button");
+  copy.type = "button";
+  copy.className = "message-copy";
+  copy.setAttribute("aria-label", "Копировать сообщение");
+  copy.title = "Копировать сообщение";
+  copy.textContent = "⧉";
+  copy.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      copy.title = "Скопировано";
+      copy.setAttribute("aria-label", "Сообщение скопировано");
+      window.setTimeout(() => {
+        copy.title = "Копировать сообщение";
+        copy.setAttribute("aria-label", "Копировать сообщение");
+      }, 1500);
+    } catch {
+      copy.title = "Не удалось скопировать";
+      copy.setAttribute("aria-label", "Не удалось скопировать сообщение");
+    }
+  });
+
+  actions.append(copy);
+  item.append(label, content, actions);
   messageList.append(item);
   return item;
 }

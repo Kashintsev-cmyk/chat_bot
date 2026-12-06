@@ -147,8 +147,12 @@ async def test_photo_sent_to_model() -> None:
     payload = llm.calls[0]["messages"]
     user_parts = payload[-1]["content"]
     assert user_parts[0] == {"type": "text", "text": DEFAULT_IMAGE_PROMPT}
-    assert user_parts[1]["type"] == "image_url"
-    assert user_parts[1]["image_url"]["url"].startswith("data:image/png;base64,")
+    assert user_parts[1] == {
+        "type": "file",
+        "file": {"file_id": "rai_file_test"},
+    }
+    assert llm.uploads == [("image.png", _png(), "image/png")]
+    assert llm.deleted_files == ["rai_file_test"]
     assert "Красный" in msg.sent[-1]
 
 
@@ -165,7 +169,7 @@ async def test_photo_caption_becomes_question() -> None:
 
 
 @pytest.mark.asyncio
-async def test_photo_stored_in_history_with_image() -> None:
+async def test_photo_is_temporary_and_not_stored_in_history() -> None:
     llm = FakeLLM()
     app, store = _app(llm)
     msg = FakeMessage(photo=[_photo()], bot=FakeBot(_png()))
@@ -174,7 +178,12 @@ async def test_photo_stored_in_history_with_image() -> None:
 
     session = store.get(UID)
     assert len(session.history) == 2
-    assert session.history[0].has_images
+    assert not session.history[0].has_images
+    assert session.history[0].file_parts == []
+    assert (
+        "вложения были приложены только к предыдущему запросу"
+        in session.history[0].content
+    )
     assert session.history[1].content == "Красный"
 
 
@@ -323,9 +332,9 @@ async def test_pdf_document_sent_inline_to_model_without_file_modality() -> None
     assert llm.calls
     payload = llm.calls[0]["messages"][-1]["content"]
     assert payload[0] == {"type": "text", "text": "Summarize"}
-    assert payload[1]["type"] == "file"
-    assert payload[1]["file"]["filename"] == "report.pdf"
-    assert payload[1]["file"]["file_data"].startswith("data:application/pdf;base64,")
+    assert payload[1] == {"type": "file", "file": {"file_id": "rai_file_test"}}
+    assert llm.uploads[0][0] == "report.pdf"
+    assert llm.deleted_files == ["rai_file_test"]
     assert store.get(UID).history[0].file_parts == []
 
 
@@ -360,22 +369,34 @@ async def test_office_document_uploaded_and_temporary_file_deleted() -> None:
 
 
 @pytest.mark.asyncio
-async def test_office_document_rejected_for_model_without_file_modality() -> None:
+async def test_office_document_accepted_without_file_modality() -> None:
+    import zipfile
+
+    archive_buffer = io.BytesIO()
+    with zipfile.ZipFile(archive_buffer, "w") as archive:
+        archive.writestr("[Content_Types].xml", "<Types/>")
+        archive.writestr("word/document.xml", "<document/>")
+
+    data = archive_buffer.getvalue()
     llm = FakeLLM()
     app, _ = _app(llm, model="deepseek/deepseek-v4-pro-0813")
     doc = SimpleNamespace(
         file_id="d1",
         file_name="report.docx",
         mime_type="application/octet-stream",
-        file_size=100,
+        file_size=len(data),
     )
-    msg = FakeMessage(document=doc, bot=FakeBot())
+    msg = FakeMessage(document=doc, bot=FakeBot(data))
 
     await app._on_media(msg)  # type: ignore[arg-type]
 
-    assert not llm.calls
-    assert not llm.uploads
-    assert any("не принимает документы Office" in text for text in msg.sent)
+    assert llm.uploads == [("report.docx", data, "application/zip")]
+    assert llm.calls
+    assert llm.calls[0]["messages"][-1]["content"][-1] == {
+        "type": "file",
+        "file": {"file_id": "rai_file_test"},
+    }
+    assert llm.deleted_files == ["rai_file_test"]
 
 
 @pytest.mark.asyncio
@@ -431,9 +452,9 @@ async def test_switch_to_text_only_model_strips_history_images() -> None:
     app, store = _app(llm)
     msg = FakeMessage(photo=[_photo()], bot=FakeBot(_png()))
     await app._on_media(msg)  # type: ignore[arg-type]
-    assert store.get(UID).history[0].has_images
+    assert not store.get(UID).history[0].has_images
 
-    # пользователь переключился на модель без vision и пишет текст
+    # Пользователь переключился на модель без vision и пишет текст.
     store.get(UID).settings.model = "deepseek/deepseek-v4-pro-0813"
     await app._chat(FakeMessage(), store.get(UID), "а теперь текстом")  # type: ignore[arg-type]
 
@@ -443,7 +464,7 @@ async def test_switch_to_text_only_model_strips_history_images() -> None:
 
 
 @pytest.mark.asyncio
-async def test_vision_model_keeps_history_images() -> None:
+async def test_vision_model_followup_does_not_resend_temporary_photo() -> None:
     llm = FakeLLM()
     app, store = _app(llm)
     await app._on_media(FakeMessage(photo=[_photo()], bot=FakeBot(_png())))  # type: ignore[arg-type]
@@ -451,4 +472,4 @@ async def test_vision_model_keeps_history_images() -> None:
     await app._chat(FakeMessage(), store.get(UID), "и что дальше?")  # type: ignore[arg-type]
 
     payload = llm.calls[-1]["messages"]
-    assert any(not isinstance(m["content"], str) for m in payload)
+    assert all(isinstance(message["content"], str) for message in payload)

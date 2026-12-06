@@ -130,14 +130,9 @@ def test_size_error_boundary() -> None:
     assert size_error(None) is None
 
 
-def test_image_body_fits_20_mb_after_base64() -> None:
-    # Лимит RouterAI 20 МБ относится к телу запроса (data-URL в base64, ×4/3).
-    # Сырой лимит выведен так, что тело в самом большом допустимом случае <= 20 МБ.
-    body_limit = 20_000_000
-    biggest = to_data_url(b"\x00" * MAX_IMAGE_BYTES, "image/webp")
-    assert len(biggest) <= body_limit
-    assert len(biggest) > body_limit - 1_000
-    assert "14.9 МБ" in (size_error(MAX_IMAGE_BYTES + 1) or "")
+def test_image_limit_error_reports_raw_file_limit() -> None:
+    # В Files API лимит применяется к исходному файлу, не к base64-телу.
+    assert "20 МБ" in (size_error(MAX_IMAGE_BYTES + 1) or "")
 
 
 # ---------- data-URL ----------
