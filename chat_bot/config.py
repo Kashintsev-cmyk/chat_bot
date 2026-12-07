@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from chat_bot.models import MODEL_IDS, canonical_model_id, get_model
 
@@ -41,6 +42,15 @@ def _parse_user_ids(raw: str) -> frozenset[int]:
         if part:
             ids.add(_parse_int(part, "ALLOWED_USER_IDS"))
     return frozenset(ids)
+
+
+def _parse_bool(raw: str, name: str) -> bool:
+    value = raw.strip().lower()
+    if value in ("1", "true", "yes", "on"):
+        return True
+    if value in ("0", "false", "no", "off", ""):
+        return False
+    raise ValueError(f"{name} должно быть true/false, 1/0, yes/no или on/off")
 
 
 def _parse_positive_int(raw: str, name: str) -> int:
@@ -80,6 +90,10 @@ class Settings:
     # Опциональный жёсткий потолок истории в сообщениях; 0 отключает его.
     # По умолчанию историю ограничивает компрессия по токеновому бюджету модели.
     max_history: int = 0
+    # Чтение файлов ядром выключено по умолчанию и разрешается одному Telegram ID.
+    debug_file_access: bool = False
+    debug_file_root: str = ""
+    debug_file_user_id: int | None = None
     # Файл SQLite с сессиями. Пусто — история живёт только в памяти процесса.
     session_db: str = ""
     # Пустой набор = доступ открыт всем пользователям.
@@ -120,6 +134,26 @@ class Settings:
             raise ValueError("MAX_HISTORY должен быть >= 0")
 
         compression = source.get("COMPRESSION_ON", "1").strip().lower()
+        debug_file_access = _parse_bool(
+            source.get("DEBUG_FILE_ACCESS", "0"), "DEBUG_FILE_ACCESS"
+        )
+        debug_file_root = source.get("DEBUG_FILE_ROOT", "").strip()
+        if debug_file_access:
+            root_path = Path(debug_file_root)
+            if not debug_file_root:
+                raise ValueError("DEBUG_FILE_ROOT обязателен при DEBUG_FILE_ACCESS=1")
+            if not root_path.is_absolute() or ".." in root_path.parts:
+                raise ValueError(
+                    "DEBUG_FILE_ROOT должен быть абсолютным путём без '..'"
+                )
+        raw_debug_user_id = source.get("DEBUG_FILE_USER_ID", "").strip()
+        debug_file_user_id = (
+            _parse_positive_int(raw_debug_user_id, "DEBUG_FILE_USER_ID")
+            if raw_debug_user_id
+            else None
+        )
+        if debug_file_access and debug_file_user_id is None:
+            raise ValueError("DEBUG_FILE_USER_ID обязателен при DEBUG_FILE_ACCESS=1")
 
         return cls(
             bot_token=bot_token,
@@ -137,6 +171,9 @@ class Settings:
             ),
             max_history=max_history,
             session_db=source.get("SESSION_DB", "").strip(),
+            debug_file_access=debug_file_access,
+            debug_file_root=debug_file_root,
+            debug_file_user_id=debug_file_user_id,
             allowed_user_ids=_parse_user_ids(source.get("ALLOWED_USER_IDS", "")),
             web_bot_username=source.get("WEB_BOT_USERNAME", "").strip().lstrip("@"),
             web_session_secret=source.get("WEB_SESSION_SECRET", "").strip(),

@@ -123,3 +123,61 @@ async def test_ptl_retry_too_short_history_raises() -> None:
             max_tokens=100,
             reasoning_effort="low",
         )
+
+
+async def test_tool_call_round_trip_and_usage_are_aggregated() -> None:
+    tool_call = {
+        "id": "call-1",
+        "type": "function",
+        "function": {"name": "read_file", "arguments": '{"path":"README.md"}'},
+    }
+
+    class ToolLLM:
+        def __init__(self) -> None:
+            self.calls: list[dict[str, object]] = []
+
+        async def complete(self, **kwargs: object) -> Completion:
+            self.calls.append(kwargs)
+            if len(self.calls) == 1:
+                return Completion(
+                    text="",
+                    input_tokens=3,
+                    output_tokens=2,
+                    cost=0.1,
+                    tool_calls=(tool_call,),
+                )
+            return Completion(text="Содержимое файла", input_tokens=5, cost=0.2)
+
+    llm = ToolLLM()
+    handled: list[tuple[str, dict[str, object]]] = []
+
+    def handle(name: str, arguments: dict[str, object]) -> str:
+        handled.append((name, arguments))
+        return "содержимое README"
+
+    completion, _ = await complete_with_ptl_retry(
+        llm,  # type: ignore[arg-type]
+        model="m",
+        history=[Message(role="user", content="прочитай README")],
+        compression_state=CompressionState(),
+        system="",
+        max_tokens=100,
+        reasoning_effort="",
+        tools=[{"type": "function", "function": {"name": "read_file"}}],
+        tool_handler=handle,
+    )
+
+    assert completion.text == "Содержимое файла"
+    assert completion.input_tokens == 8
+    assert completion.output_tokens == 2
+    assert completion.cost == pytest.approx(0.3)
+    assert handled == [("read_file", {"path": "README.md"})]
+    second_payload = llm.calls[1]["messages"]
+    assert isinstance(second_payload, list)
+    assert second_payload[-2]["role"] == "assistant"
+    assert second_payload[-2]["tool_calls"] == [tool_call]
+    assert second_payload[-1] == {
+        "role": "tool",
+        "tool_call_id": "call-1",
+        "content": "содержимое README",
+    }

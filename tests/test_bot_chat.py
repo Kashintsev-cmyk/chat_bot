@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
+from chat_bot import bot as bot_module
 from chat_bot.bot import BotApp
 from chat_bot.config import Settings
 from chat_bot.llm import Completion, build_request_kwargs
@@ -91,6 +93,125 @@ async def test_empty_completion_is_not_saved_and_previous_history_is_kept() -> N
     ]
     assert message.answers == ["Модель вернула пустой ответ. Попробуйте ещё раз."]
     assert len(llm.calls) == 1  # пустой ответ не запускает платный автоповтор
+
+
+@pytest.mark.asyncio
+async def test_file_tool_is_available_only_to_configured_telegram_id(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    llm = RecordingLLM()
+    app, store = _app(llm)
+    app.settings = replace(
+        app.settings,
+        debug_file_access=True,
+        debug_file_root=str(tmp_path),
+        debug_file_user_id=UID,
+    )
+    reads: list[dict[str, Any]] = []
+
+    def fake_read(path: str, **kwargs: Any) -> str:
+        reads.append({"path": path, **kwargs})
+        return "содержимое файла"
+
+    monkeypatch.setattr(bot_module, "read_text_file", fake_read)
+    captured: list[dict[str, Any]] = []
+
+    async def fake_ptl(llm, **kwargs):
+        captured.append(kwargs)
+        return llm.completion, kwargs["history"]
+
+    monkeypatch.setattr(bot_module, "complete_with_ptl_retry", fake_ptl)
+
+    await app._chat(
+        FakeMessage(),
+        store.get(UID),
+        "прочитай README",
+        history_before=0,
+    )
+
+    allowed_call = captured[-1]
+    assert allowed_call["tools"][0]["function"]["name"] == "read_file"
+    handler = allowed_call["tool_handler"]
+    assert callable(handler)
+    assert handler("read_file", {"path": "README.md"}) == "содержимое файла"
+    assert reads == [
+        {
+            "path": "README.md",
+            "enabled": True,
+            "requester_id": UID,
+            "allowed_user_id": UID,
+            "root": tmp_path,
+        }
+    ]
+
+    other_llm = RecordingLLM()
+    other_app, other_store = _app(other_llm)
+    other_app.settings = app.settings
+    await other_app._chat(
+        FakeMessage(user_id=UID + 1),
+        other_store.get(UID + 1),
+        "прочитай README",
+        history_before=0,
+    )
+
+    denied_call = captured[-1]
+    assert denied_call["tools"] is None
+    assert denied_call["tool_handler"] is None
+
+
+@pytest.mark.asyncio
+async def test_authorized_user_reads_file_through_shared_chat_core(tmp_path) -> None:
+    file_path = tmp_path / "notes.txt"
+    file_path.write_text("Тестовое содержимое", encoding="utf-8")
+    tool_call = {
+        "id": "call-read-1",
+        "type": "function",
+        "function": {
+            "name": "read_file",
+            "arguments": '{"path":"notes.txt"}',
+        },
+    }
+
+    class ToolCallingLLM:
+        def __init__(self) -> None:
+            self.calls: list[dict[str, Any]] = []
+
+        async def complete(self, **kwargs: Any) -> Completion:
+            self.calls.append(kwargs)
+            if len(self.calls) == 1:
+                return Completion(text="", tool_calls=(tool_call,))
+            return Completion(text="В файле написано: Тестовое содержимое")
+
+        async def close(self) -> None:
+            return None
+
+    llm = ToolCallingLLM()
+    app, store = _app(llm)  # type: ignore[arg-type]
+    app.settings = replace(
+        app.settings,
+        debug_file_access=True,
+        debug_file_root=str(tmp_path),
+        debug_file_user_id=UID,
+    )
+
+    completion = await app._chat(
+        FakeMessage(),
+        store.get(UID),
+        "Прочитай notes.txt",
+        history_before=0,
+        return_completion=True,
+    )
+
+    assert completion is not None
+    assert completion.text == "В файле написано: Тестовое содержимое"
+    assert len(llm.calls) == 2
+    assert llm.calls[0]["tools"][0]["function"]["name"] == "read_file"
+    second_messages = llm.calls[1]["messages"]
+    assert second_messages[-1] == {
+        "role": "tool",
+        "tool_call_id": "call-read-1",
+        "content": "Тестовое содержимое",
+    }
 
 
 @pytest.mark.asyncio

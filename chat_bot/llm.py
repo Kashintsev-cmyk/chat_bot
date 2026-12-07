@@ -251,6 +251,8 @@ class Completion:
     # Источники встроенного web search: [{"url": ..., "title": ...}].
     # RouterAI присылает их в choices[0].message.annotations (type=url_citation).
     sources: tuple[dict[str, str], ...] = ()
+    # Нормализованные function tool calls из ответа модели.
+    tool_calls: tuple[dict[str, Any], ...] = ()
     # Текст рассуждений модели (chain-of-thought). В SDK такого поля нет:
     # RouterAI кладёт его в message.model_extra["reasoning"] (probe 2026-11-22:
     # deepseek-v4.1-flash с reasoning_effort=high вернул «We need answer one
@@ -414,6 +416,41 @@ def _extract_reasoning(response: Any) -> str:
         if isinstance(value, str) and value.strip():
             return value.strip()
     return ""
+
+
+def _extract_tool_calls(response: Any) -> tuple[dict[str, Any], ...]:
+    """Нормализовать function tool calls для общего цикла исполнения."""
+    choices = getattr(response, "choices", None) or []
+    if not choices:
+        return ()
+    message = getattr(choices[0], "message", None)
+    raw_calls = getattr(message, "tool_calls", None) or []
+    result: list[dict[str, Any]] = []
+    for call in raw_calls:
+        if isinstance(call, dict):
+            call_id = call.get("id")
+            function = call.get("function") or {}
+        else:
+            call_id = getattr(call, "id", None)
+            function = getattr(call, "function", None)
+        if isinstance(function, dict):
+            name = function.get("name")
+            arguments = function.get("arguments", "{}")
+        else:
+            name = getattr(function, "name", None)
+            arguments = getattr(function, "arguments", "{}")
+        if not isinstance(call_id, str) or not isinstance(name, str):
+            continue
+        if not isinstance(arguments, str):
+            arguments = str(arguments)
+        result.append(
+            {
+                "id": call_id,
+                "type": "function",
+                "function": {"name": name, "arguments": arguments},
+            }
+        )
+    return tuple(result)
 
 
 async def _with_retry(
@@ -593,6 +630,7 @@ class LLMClient:
             provider=_extract_provider(response),
             response_id=response_id,
             finish_reason=finish_reason,
+            tool_calls=_extract_tool_calls(response),
         )
 
     async def upload_file(self, filename: str, data: bytes, mime_type: str) -> str:

@@ -22,6 +22,61 @@ def test_defaults() -> None:
     assert settings.default_model == DEFAULT_MODEL
     assert settings.max_history == 0
     assert settings.allowed_user_ids == frozenset()
+    assert settings.debug_file_access is False
+    assert settings.debug_file_root == ""
+    assert settings.debug_file_user_id is None
+
+
+def test_debug_file_access_requires_one_positive_telegram_id() -> None:
+    settings = Settings.from_env(
+        {
+            **BASE_ENV,
+            "DEBUG_FILE_ACCESS": "yes",
+            "DEBUG_FILE_ROOT": " /home/botuser/bots/chat_bot ",
+            "DEBUG_FILE_USER_ID": " 201821839 ",
+        }
+    )
+    assert settings.debug_file_access is True
+    assert settings.debug_file_root == "/home/botuser/bots/chat_bot"
+    assert settings.debug_file_user_id == 201821839
+
+
+def test_debug_file_access_requires_valid_root() -> None:
+    for root in ("", "relative/path", "/home/botuser/bots/../other"):
+        with pytest.raises(ValueError, match="DEBUG_FILE_ROOT"):
+            Settings.from_env(
+                {
+                    **BASE_ENV,
+                    "DEBUG_FILE_ACCESS": "1",
+                    "DEBUG_FILE_USER_ID": "123",
+                    "DEBUG_FILE_ROOT": root,
+                }
+            )
+
+
+def test_debug_file_access_requires_user_id() -> None:
+    with pytest.raises(ValueError, match="DEBUG_FILE_USER_ID"):
+        Settings.from_env(
+            {
+                **BASE_ENV,
+                "DEBUG_FILE_ACCESS": "1",
+                "DEBUG_FILE_ROOT": "/home/botuser/bots/chat_bot",
+            }
+        )
+
+
+def test_debug_file_access_rejects_invalid_flag_or_user_id() -> None:
+    with pytest.raises(ValueError, match="DEBUG_FILE_ACCESS"):
+        Settings.from_env({**BASE_ENV, "DEBUG_FILE_ACCESS": "sometimes"})
+    with pytest.raises(ValueError, match="DEBUG_FILE_USER_ID"):
+        Settings.from_env(
+            {
+                **BASE_ENV,
+                "DEBUG_FILE_ACCESS": "1",
+                "DEBUG_FILE_ROOT": "/home/botuser/bots/chat_bot",
+                "DEBUG_FILE_USER_ID": "0",
+            }
+        )
 
 
 def test_legacy_model_ids_are_canonicalized_from_env() -> None:

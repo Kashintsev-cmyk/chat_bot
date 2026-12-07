@@ -223,6 +223,7 @@ MODELS: dict[str, ModelInfo] = {
             web_search=False,
             verbosity=False,
             context_window=1_048_576,
+            context_budget=150_000,
         ),
     ),
     # --- ⚖️ balanced ---
@@ -240,6 +241,7 @@ MODELS: dict[str, ModelInfo] = {
             web_search=False,
             verbosity=False,
             context_window=262_144,
+            context_budget=150_000,
         ),
     ),
     "deepseek/deepseek-v4-pro-0813": ModelInfo(

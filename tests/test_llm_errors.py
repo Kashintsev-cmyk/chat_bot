@@ -237,6 +237,43 @@ async def test_complete_normal_path_unaffected() -> None:
 
 
 @pytest.mark.asyncio
+async def test_complete_returns_normalized_tool_calls() -> None:
+    response = SimpleNamespace(
+        choices=[
+            SimpleNamespace(
+                message=SimpleNamespace(
+                    content=None,
+                    tool_calls=[
+                        SimpleNamespace(
+                            id="call-1",
+                            function=SimpleNamespace(
+                                name="read_file",
+                                arguments='{"path":"README.md"}',
+                            ),
+                        )
+                    ],
+                )
+            )
+        ],
+        usage=SimpleNamespace(prompt_tokens=5, completion_tokens=2),
+    )
+    client, _ = _client_with(response)
+
+    result = await _complete(client)
+
+    assert result.tool_calls == (
+        {
+            "id": "call-1",
+            "type": "function",
+            "function": {
+                "name": "read_file",
+                "arguments": '{"path":"README.md"}',
+            },
+        },
+    )
+
+
+@pytest.mark.asyncio
 async def test_empty_completion_logs_diagnostics_without_content() -> None:
     response = SimpleNamespace(
         id="resp-123",
