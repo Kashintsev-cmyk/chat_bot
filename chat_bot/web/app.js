@@ -577,9 +577,38 @@ function setSelectedFiles(files) {
   for (const file of files) transfer.items.add(file);
   fileInput.files = transfer.files;
 
-  selectedFile.textContent = files.length
-    ? `Прикреплено файлов: ${files.length} · ${files.map((file) => file.name).join(", ")}`
-    : "";
+  selectedFile.replaceChildren();
+  if (files.length) {
+    const label = document.createElement("span");
+    label.textContent = `Прикреплено файлов: ${files.length}`;
+    selectedFile.append(label);
+
+    const list = document.createElement("div");
+    list.className = "selected-file-list";
+    files.forEach((file, index) => {
+      const item = document.createElement("div");
+      item.className = "selected-file-item";
+
+      const name = document.createElement("span");
+      name.className = "selected-file-name";
+      name.textContent = file.name;
+
+      const remove = document.createElement("button");
+      remove.className = "selected-file-remove";
+      remove.type = "button";
+      remove.textContent = "×";
+      remove.setAttribute("aria-label", `Удалить файл ${file.name}`);
+      remove.addEventListener("click", () => {
+        const currentFiles = Array.from(fileInput.files || []);
+        currentFiles.splice(index, 1);
+        setSelectedFiles(currentFiles);
+      });
+
+      item.append(name, remove);
+      list.append(item);
+    });
+    selectedFile.append(list);
+  }
   selectedFile.classList.toggle("hidden", !files.length);
 }
 
