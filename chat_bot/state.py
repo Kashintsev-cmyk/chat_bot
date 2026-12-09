@@ -64,6 +64,7 @@ class Session:
     last_estimate_tokens: int = 0
     total_input_tokens: int = 0
     total_output_tokens: int = 0
+    total_reasoning_tokens: int = 0
     total_cache_read_tokens: int = 0
     total_cost_rub: float = 0.0
 

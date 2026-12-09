@@ -355,6 +355,7 @@ def create_web_app(settings: Settings, bot_app: BotApp) -> FastAPI:
                 "summary": session.compression.summary,
                 "total_input_tokens": session.total_input_tokens,
                 "total_output_tokens": session.total_output_tokens,
+                "total_reasoning_tokens": session.total_reasoning_tokens,
                 "total_cache_read_tokens": session.total_cache_read_tokens,
                 "total_cost_rub": session.total_cost_rub,
                 "last_context_tokens": session.last_input_tokens,

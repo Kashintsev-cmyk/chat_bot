@@ -71,6 +71,7 @@ def dump_chat(chat: ChatSessions) -> str:
                         item.session.last_estimate_tokens,
                         item.session.total_input_tokens,
                         item.session.total_output_tokens,
+                        item.session.total_reasoning_tokens,
                         item.session.total_cache_read_tokens,
                         item.session.total_cost_rub,
                     )
@@ -117,6 +118,7 @@ def restore_chat(
         item.session.last_estimate_tokens = restored.last_estimate_tokens
         item.session.total_input_tokens = restored.total_input_tokens
         item.session.total_output_tokens = restored.total_output_tokens
+        item.session.total_reasoning_tokens = restored.total_reasoning_tokens
         item.session.total_cache_read_tokens = restored.total_cache_read_tokens
         item.session.total_cost_rub = restored.total_cost_rub
         return ChatSessions([item], item.id)
@@ -140,6 +142,7 @@ def restore_chat(
         session.last_estimate_tokens = restored.last_estimate_tokens
         session.total_input_tokens = restored.total_input_tokens
         session.total_output_tokens = restored.total_output_tokens
+        session.total_reasoning_tokens = restored.total_reasoning_tokens
         session.total_cache_read_tokens = restored.total_cache_read_tokens
         session.total_cost_rub = restored.total_cost_rub
         session_id = entry.get("id")
@@ -175,6 +178,7 @@ class RestoredSession:
     last_estimate_tokens: int = 0
     total_input_tokens: int = 0
     total_output_tokens: int = 0
+    total_reasoning_tokens: int = 0
     total_cache_read_tokens: int = 0
     total_cost_rub: float = 0.0
 
@@ -187,6 +191,7 @@ def dump(
     last_estimate_tokens: int = 0,
     total_input_tokens: int = 0,
     total_output_tokens: int = 0,
+    total_reasoning_tokens: int = 0,
     total_cache_read_tokens: int = 0,
     total_cost_rub: float = 0.0,
 ) -> str:
@@ -210,6 +215,7 @@ def dump(
         "last_estimate_tokens": last_estimate_tokens,
         "total_input_tokens": total_input_tokens,
         "total_output_tokens": total_output_tokens,
+        "total_reasoning_tokens": total_reasoning_tokens,
         "total_cache_read_tokens": total_cache_read_tokens,
         "total_cost_rub": total_cost_rub,
         "history": [
@@ -311,6 +317,9 @@ def restore(
         last_estimate_tokens=_non_negative_int(last_estimate),
         total_input_tokens=_non_negative_int(payload.get("total_input_tokens")),
         total_output_tokens=_non_negative_int(payload.get("total_output_tokens")),
+        total_reasoning_tokens=_non_negative_int(
+            payload.get("total_reasoning_tokens")
+        ),
         total_cache_read_tokens=_non_negative_int(
             payload.get("total_cache_read_tokens")
         ),

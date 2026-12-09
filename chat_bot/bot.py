@@ -1019,11 +1019,15 @@ class BotApp:
             if generation is not None:
                 session.total_input_tokens += generation.input_tokens
                 session.total_output_tokens += generation.output_tokens
+                session.total_reasoning_tokens += getattr(
+                    generation, "reasoning_tokens", 0
+                )
                 session.total_cache_read_tokens += generation.cached_input_tokens
                 session.total_cost_rub += generation.cost
             else:
                 session.total_input_tokens += completion.input_tokens
                 session.total_output_tokens += completion.output_tokens
+                session.total_reasoning_tokens += completion.reasoning_tokens
                 session.total_cache_read_tokens += completion.cache_read_tokens
                 cost = _completion_cost_rub(s.model, completion)
                 if cost is not None:

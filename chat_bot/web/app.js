@@ -435,6 +435,7 @@ function renderHistory(data) {
   $("#input-tokens").textContent = Number(data.total_input_tokens || 0).toLocaleString("ru-RU");
   $("#cached-tokens").textContent = Number(data.total_cache_read_tokens || 0).toLocaleString("ru-RU");
   $("#output-tokens").textContent = Number(data.total_output_tokens || 0).toLocaleString("ru-RU");
+  $("#reasoning-tokens").textContent = Number(data.total_reasoning_tokens || 0).toLocaleString("ru-RU");
   $("#session-cost").textContent = `${Number(data.total_cost_rub || 0).toFixed(2)} ₽`;
   webSearchEnabled = Boolean(data.web_search);
   updateWebSearchButton();
