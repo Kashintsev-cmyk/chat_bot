@@ -317,9 +317,7 @@ def restore(
         last_estimate_tokens=_non_negative_int(last_estimate),
         total_input_tokens=_non_negative_int(payload.get("total_input_tokens")),
         total_output_tokens=_non_negative_int(payload.get("total_output_tokens")),
-        total_reasoning_tokens=_non_negative_int(
-            payload.get("total_reasoning_tokens")
-        ),
+        total_reasoning_tokens=_non_negative_int(payload.get("total_reasoning_tokens")),
         total_cache_read_tokens=_non_negative_int(
             payload.get("total_cache_read_tokens")
         ),
