@@ -822,22 +822,25 @@ function updateSessionsToggle() {
   sessionsToggle.textContent = expanded ? "×" : "☰";
 }
 
-function showSidebarSearch() {
-  const panel = $("#chat-search");
-  const actions = document.querySelector(".sidebar-top-actions");
-  actions.insertBefore(panel, $("#sessions-toggle"));
-  actions.classList.add("search-open");
-  panel.classList.remove("hidden");
+function clearSearchModes() {
+  const conversation = document.querySelector(".conversation");
+  conversation.classList.remove("search-topbar", "search-sidebar");
+  document.querySelector(".mobile-topbar-actions").classList.remove("search-open");
+  document.querySelector(".sidebar-top-actions").classList.remove("search-open");
 }
 
-function hideSidebarSearch() {
+function openSearch(host) {
   const panel = $("#chat-search");
-  const actions = document.querySelector(".sidebar-top-actions");
-  actions.classList.remove("search-open");
-  if (panel.parentElement === actions) {
-    panel.classList.add("hidden");
-    document.querySelector(".chat-heading").after(panel);
-  }
+  const conversation = document.querySelector(".conversation");
+  clearSearchModes();
+  conversation.classList.add(host);
+  panel.classList.remove("hidden");
+  $("#chat-search-input").focus();
+}
+
+function closeInlineSearch() {
+  clearSearchModes();
+  $("#chat-search").classList.add("hidden");
 }
 
 function closeSidebar() {
@@ -845,7 +848,8 @@ function closeSidebar() {
   if (!sidebar.classList.contains("open")) return;
 
   sidebar.classList.remove("open");
-  hideSidebarSearch();
+  document.querySelector(".conversation").classList.remove("search-sidebar");
+  document.querySelector(".sidebar-top-actions").classList.remove("search-open");
   $("#sidebar-overlay").classList.add("hidden");
   updateSessionsToggle();
 }
@@ -854,27 +858,24 @@ $("#mobile-menu-toggle").addEventListener("click", () => {
   const sidebar = $("#sessions-sidebar");
   sidebar.classList.add("open");
   $("#sidebar-overlay").classList.remove("hidden");
-  showSidebarSearch();
   updateSessionsToggle();
 });
 
-function closeInlineSearch() {
-  const panel = $("#chat-search");
-  document.querySelector(".mobile-topbar-actions").classList.remove("search-open");
-  document.querySelector(".sidebar-top-actions").classList.remove("search-open");
-  document.querySelector(".chat-heading").after(panel);
-}
-
 $("#mobile-search-toggle").addEventListener("click", () => {
-  const panel = $("#chat-search");
   const actions = document.querySelector(".mobile-topbar-actions");
-
   if (actions.classList.contains("search-open")) return;
-  actions.append(panel);
   actions.classList.add("search-open");
-  panel.classList.remove("hidden");
-  $("#chat-search-input").focus();
+  openSearch("search-topbar");
 });
+
+$("#chat-search-toggle").addEventListener("click", () => {
+  const actions = document.querySelector(".sidebar-top-actions");
+  if (actions.classList.contains("search-open")) return;
+  actions.classList.add("search-open");
+  openSearch("search-sidebar");
+});
+
+$("#chat-search-close").addEventListener("click", closeInlineSearch);
 
 $("#mobile-new-session").addEventListener("click", () => {
   $("#new-session").click();
@@ -888,7 +889,6 @@ sessionsToggle.addEventListener("click", () => {
   } else {
     sidebar.classList.add("open");
     $("#sidebar-overlay").classList.remove("hidden");
-    showSidebarSearch();
     updateSessionsToggle();
   }
 });
@@ -1028,16 +1028,9 @@ document.addEventListener("keydown", (event) => {
   document.querySelectorAll(".session-more").forEach((button) => button.setAttribute("aria-expanded", "false"));
 });
 
-$("#chat-search-toggle").addEventListener("click", () => {
-  showSidebarSearch();
-  $("#chat-search-input").focus();
-});
-
 $("#chat-search-close").addEventListener("click", () => {
   $("#chat-search-input").value = "";
   applyChatSearch();
-  $("#chat-search").classList.add("hidden");
-  closeInlineSearch();
 });
 
 $("#chat-search-input").addEventListener("input", applyChatSearch);
