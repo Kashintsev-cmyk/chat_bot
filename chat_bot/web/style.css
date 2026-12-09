@@ -198,7 +198,7 @@ button { color: inherit; }
   display: flex;
   flex-direction: column;
   gap: 18px;
-  padding: 20px 4px;
+  padding: 0 4px 20px;
 }
 
 .message {
@@ -212,7 +212,7 @@ button { color: inherit; }
   align-self: flex-end;
   background: #252a36;
   border: 1px solid #303644;
-  border-radius: 18px 18px 5px 18px;
+  border-radius: 12px;
   padding: 12px 16px;
 }
 
@@ -342,22 +342,27 @@ button { color: inherit; }
 .hidden { display: none !important; }
 
 .code-panel {
+  position: relative;
   margin: 12px 0;
-  overflow: hidden;
   border: 1px solid #343a48;
-  border-radius: 12px;
+  border-radius: 0;
   background: #11141b;
 }
 
 .code-toolbar {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  border-radius: 0;
   display: flex;
   justify-content: space-between;
   align-items: center;
   gap: 12px;
   padding: 8px 12px;
   color: #aeb5c4;
-  background: #1b202b;
+  background: #11141b;
   border-bottom: 1px solid #343a48;
+  box-shadow: 0 4px 8px #0008;
   font-size: 11px;
   text-transform: uppercase;
 }
@@ -373,6 +378,7 @@ button { color: inherit; }
 .code-panel pre {
   margin: 0;
   padding: 14px;
+  border-radius: 0;
   overflow-x: auto;
   background: #1e1e1e;
   color: #e2e6ef;
@@ -385,7 +391,7 @@ button { color: inherit; }
   .sessions-sidebar {
     display: none;
     position: absolute;
-    z-index: 5;
+    z-index: 30;
     top: 0;
     left: 0;
     width: min(290px, 88vw);
@@ -400,8 +406,7 @@ button { color: inherit; }
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .messages { padding: 12px 2px; gap: 12px; }
-  .message { max-width: 96%; }
+.message { max-width: 96%; }
   .composer-note { display: none; }
 }
 
@@ -554,7 +559,7 @@ button { color: inherit; }
 }
 .messages { padding-right: 8px; padding-left: 8px; }
 .message.user { background: #303030; border-color: #3d3d3d; }
-.composer { background: #2f2f2f; border-color: #414141; border-radius: 20px; }
+.composer { background: #2f2f2f; border-color: #414141; border-radius: 12px; }
 .attach-button { color: #ddd; background: #383838; border-color: #484848; }
 .send-button { color: #171321; border-radius: 50%; }
 
@@ -568,7 +573,7 @@ button { color: inherit; }
   .sessions-sidebar {
     display: none;
     position: absolute;
-    z-index: 5;
+    z-index: 30;
     inset: 0 auto 0 0;
     width: min(300px, 86vw);
     height: 100%;
@@ -581,7 +586,6 @@ button { color: inherit; }
   .model-picker .eyebrow { display: none; }
   #model-select { max-width: 145px; }
   .chat-heading h1 { font-size: 16px; }
-  .messages { padding: 12px 2px; }
 }
 
 .menu-toggle {
@@ -967,7 +971,7 @@ button { color: inherit; }
 }
 .composer-chip:disabled { opacity: .42; cursor: not-allowed; }
 .composer .attach-button { flex: 0 0 36px; }
-.composer .send-button { flex: 0 0 38px; }
+.composer .send-button { flex: 0 0 36px; }
 
 @media (max-width: 767px) {
   .composer { padding: 10px; }
@@ -1800,7 +1804,7 @@ button { color: inherit; }
 }
 .sessions-sidebar {
   position: fixed;
-  z-index: 20;
+  z-index: 40;
   inset: 0 auto 0 0;
   display: none;
   width: min(380px, 92vw);
@@ -1873,6 +1877,8 @@ button { color: inherit; }
 }
 
 
+
+
 /* Desktop: use the same mobile topbar and menu controls. */
 @media (min-width: 768px) {
   .conversation .mobile-topbar {
@@ -1910,12 +1916,9 @@ button { color: inherit; }
   }
 }
 
-/* Keep one fixed logo visible on desktop when the sidebar opens. */
-@media (min-width: 768px) {
-  .sessions-sidebar.open .sidebar-brand-info .brand-mark {
-    visibility: hidden;
-  }
-}
+
+
+
 
 
 /* Mobile: keep the sidebar logo and title aligned with the topbar. */
@@ -1945,4 +1948,67 @@ button { color: inherit; }
     margin: 0;
     line-height: 28px;
   }
+}
+
+/* Align mobile top-bar icons on the same horizontal axis. */
+.mobile-topbar-actions {
+  align-items: center;
+}
+
+.mobile-topbar-actions button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+#mobile-search-toggle {
+  transform: translateY(-1px);
+}
+
+/* Give Smart Search the same rounded-rectangle shape as the model picker. */
+
+
+
+/* Use one corner radius for all three composer buttons. */
+.composer #web-search-toggle,
+.composer #attach-button,
+.composer .send-button {
+  border-radius: 12px;
+}
+
+/* Keep mobile action icons in the same order at every width/state. */
+@media (max-width: 767px) {
+  #mobile-menu-toggle { order: 0 !important; }
+  #mobile-new-session { order: 1 !important; }
+  #mobile-search-toggle { order: 2 !important; }
+}
+
+/* Match the normal mobile action order to desktop: search, then new session. */
+.mobile-topbar-actions:not(.search-open) #mobile-search-toggle {
+  order: 1 !important;
+}
+.mobile-topbar-actions:not(.search-open) #mobile-new-session {
+  order: 2 !important;
+}
+
+
+/* Keep the reasoning placeholder consistent with the other composer buttons. */
+.composer #reasoning-select {
+  border-radius: 12px;
+}
+
+
+
+
+/* Model picker at the bottom of the sidebar, above the logout button. */
+.sidebar-model-picker {
+  display: flex;
+  flex: 0 0 auto;
+  width: 100%;
+  margin: 0 0 10px;
+}
+.sidebar-model-picker #model-select {
+  width: 100%;
+  max-width: none;
+  margin: 0;
 }

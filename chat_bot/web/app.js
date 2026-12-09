@@ -37,6 +37,34 @@ const PRISM_LANGUAGES = new Map([
   ["svg", "markup"], ["css", "css"], ["diff", "diff"], ["patch", "diff"],
 ]);
 
+const modelReasoningLevels = new Map();
+
+function updateReasoningOptions(modelId, preferred = $("#reasoning-select").value) {
+  const select = $("#reasoning-select");
+  const levels = modelReasoningLevels.get(modelId) || [];
+  const labels = {
+    none: "Без рассуждений",
+    low: "Низкие",
+    medium: "Средние",
+    high: "Высокие",
+    xhigh: "Очень высокие",
+    max: "Максимальные",
+  };
+  select.replaceChildren();
+  for (const level of levels) {
+    const option = document.createElement("option");
+    option.value = level;
+    option.textContent = `Рассуждение: ${labels[level] || level}`;
+    select.append(option);
+  }
+  select.disabled = levels.length === 0;
+  if (levels.length) {
+    select.value = levels.includes(preferred)
+      ? preferred
+      : (levels.includes("low") ? "low" : levels[0]);
+  }
+}
+
 function updateWebSearchButton() {
   const button = $("#web-search-toggle");
   const supported = modelWebSearch.get($("#model-select").value) === true;
@@ -432,6 +460,7 @@ async function loadModels(selectedModel) {
   const select = $("#model-select");
   select.replaceChildren();
   modelWebSearch.clear();
+  modelReasoningLevels.clear();
 
   for (const model of data.models || []) {
     const option = document.createElement("option");
@@ -439,8 +468,10 @@ async function loadModels(selectedModel) {
     option.textContent = model.title;
     option.selected = model.id === selectedModel;
     modelWebSearch.set(model.id, Boolean(model.web_search));
+    modelReasoningLevels.set(model.id, model.reasoning_levels || []);
     select.append(option);
   }
+  updateReasoningOptions(selectedModel);
   updateWebSearchButton();
 }
 
@@ -721,6 +752,7 @@ $("#chat-form").addEventListener("submit", async (event) => {
   input.value = "";
   resizeComposerInput();
   sendButton.disabled = true;
+  const reasoningEffort = $("#reasoning-select").value || "low";
   $("#status").textContent = "Модель готовит ответ…";
 
   try {
@@ -729,12 +761,13 @@ $("#chat-form").addEventListener("submit", async (event) => {
       const form = new FormData();
       for (const file of files) form.append("files", file);
       form.append("message_text", messageText);
+      form.append("reasoning_effort", reasoningEffort);
       result = await api("/api/chat/upload", { method: "POST", body: form });
       setSelectedFiles([]);
     } else {
       result = await api("/api/chat", {
         method: "POST",
-        body: JSON.stringify({ message: messageText }),
+        body: JSON.stringify({ message: messageText, reasoning_effort: reasoningEffort }),
       });
     }
 
@@ -857,6 +890,7 @@ $("#model-select").addEventListener("change", async (event) => {
       body: JSON.stringify({ model_id: event.target.value }),
     });
     $("#model-name").textContent = result.id;
+    updateReasoningOptions(result.id);
     await loadHistory();
     updateWebSearchButton();
   } catch (error) {

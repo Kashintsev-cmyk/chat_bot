@@ -43,7 +43,7 @@ from chat_bot.documents import (
 )
 from chat_bot.export import render_session_markdown, session_filename
 from chat_bot.images import sniff_mime
-from chat_bot.models import get_model
+from chat_bot.models import REASONING_EFFORT_LEVELS_BY_MODEL, get_model
 from chat_bot.pricing import compression_budget
 from chat_bot.state import DELETE_LAST, DELETE_NOT_FOUND
 from chat_bot.temporary_files import uploaded_file_parts
@@ -69,6 +69,7 @@ class TelegramLogin(BaseModel):
 
 class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=20_000)
+    reasoning_effort: str = Field(default="low", max_length=10)
 
 
 class SessionCreateRequest(BaseModel):
@@ -278,6 +279,9 @@ def create_web_app(settings: Settings, bot_app: BotApp) -> FastAPI:
                         "compression_budget": compression_budget(model.id),
                         "vision": model.capabilities.vision,
                         "web_search": model.capabilities.web_search,
+                        "reasoning_levels": list(
+                            REASONING_EFFORT_LEVELS_BY_MODEL.get(model.id, ())
+                        ),
                     }
                 )
         return {"models": models}
@@ -517,6 +521,11 @@ def create_web_app(settings: Settings, bot_app: BotApp) -> FastAPI:
 
         await bot_app.store.ensure_loaded(user_id)
         session = bot_app.store.get(user_id)
+        levels = REASONING_EFFORT_LEVELS_BY_MODEL.get(session.settings.model, ())
+        if payload.reasoning_effort not in levels:
+            raise HTTPException(
+                status_code=422, detail="Уровень reasoning недоступен для этой модели."
+            )
         message = _WebMessage(user_id)
         completion = await bot_app._chat(
             message,  # type: ignore[arg-type]
@@ -524,6 +533,8 @@ def create_web_app(settings: Settings, bot_app: BotApp) -> FastAPI:
             payload.message,
             history_before=len(session.history),
             return_completion=True,
+            reasoning_effort=payload.reasoning_effort,
+            reasoning_effort_override=True,
         )
         if completion is None:
             detail = (
@@ -551,6 +562,7 @@ def create_web_app(settings: Settings, bot_app: BotApp) -> FastAPI:
         request: Request,
         files: Annotated[list[UploadFile], File()],
         message_text: Annotated[str, Form(max_length=20_000)] = "",
+        reasoning_effort: Annotated[str, Form(max_length=10)] = "low",
     ) -> dict[str, Any]:
         user_id = authenticated_user(request)
         check_origin(request)
@@ -565,6 +577,11 @@ def create_web_app(settings: Settings, bot_app: BotApp) -> FastAPI:
         await bot_app.store.ensure_loaded(user_id)
         session = bot_app.store.get(user_id)
         model = get_model(session.settings.model)
+        levels = REASONING_EFFORT_LEVELS_BY_MODEL.get(session.settings.model, ())
+        if reasoning_effort not in levels:
+            raise HTTPException(
+                status_code=422, detail="Уровень reasoning недоступен для этой модели."
+            )
 
         uploaded_documents: list[PreparedDocument] = []
         text_parts: list[str] = []
@@ -652,6 +669,8 @@ def create_web_app(settings: Settings, bot_app: BotApp) -> FastAPI:
                     file_parts=file_parts or None,
                     history_before=len(session.history),
                     return_completion=True,
+                    reasoning_effort=reasoning_effort,
+                    reasoning_effort_override=True,
                 )
         except Exception as exc:
             if isinstance(exc, HTTPException):

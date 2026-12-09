@@ -169,6 +169,7 @@ def build_request_kwargs(
     web_search: bool = False,
     web_search_engine: str = "exa",
     web_search_max_results: int = 5,
+    reasoning_effort_override: bool = False,
     **extra: Any,
 ) -> dict[str, Any]:
     """Параметры chat.completions.create, отфильтрованные по capabilities.
@@ -196,11 +197,20 @@ def build_request_kwargs(
     # которого нет ни у одного endpoint (у Claude 5.5 и GPT-6* — 0/N).
     # RouterAI такой параметр молча игнорирует (probe 2026-11-21), поэтому
     # отправлять его бессмысленно.
-    if (
+    valid_effort = (
         caps.reasoning_effort
         and reasoning_effort in caps.reasoning_levels
         and caps.reasoning
-    ):
+    )
+    web_effort = reasoning_effort_override and reasoning_effort in {
+        "none",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max",
+    }
+    if valid_effort or web_effort:
         kwargs["reasoning_effort"] = reasoning_effort
     if caps.verbosity and verbosity in caps.verbosity_levels:
         kwargs["verbosity"] = verbosity
@@ -499,6 +509,7 @@ class LLMClient:
         web_search: bool = False,
         web_search_engine: str = "exa",
         web_search_max_results: int = 5,
+        reasoning_effort_override: bool = False,
         **extra: Any,
     ) -> Completion:
         """Отправить сообщения в модель и вернуть текст, usage и cost.
@@ -532,6 +543,7 @@ class LLMClient:
             web_search=web_search,
             web_search_engine=web_search_engine,
             web_search_max_results=web_search_max_results,
+            reasoning_effort_override=reasoning_effort_override,
             **extra,
         )
         # Anthropic кэширует только с явным cache_control, а top-level флаг

@@ -151,7 +151,7 @@ async def test_different_groups_are_isolated(store: SessionStore) -> None:
         store, "/settings", chat_id=OTHER_GROUP_ID, user_id=UID, chat_type="group"
     )
 
-    assert _verbosity_line(sent) == "medium"
+    assert _verbosity_line(sent) == "low"
     assert store.get(GROUP_ID).settings.verbosity == "max"
 
 

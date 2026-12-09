@@ -13,7 +13,7 @@
   <link rel="icon" type="image/svg+xml" href="/icons/brand-star.svg">
   <link rel="apple-touch-icon" href="/icons/apple-touch-icon-180.png">
   <link rel="stylesheet" href="/vendor/prism-vsc-dark-plus.min.css">
-  <link rel="stylesheet" href="/style.css?v=mobile-logo-title-click-fix-v1">
+  <link rel="stylesheet" href="/style.css?v=sticky-code-toolbar-v1">
 </head>
 <body>
   <main class="app">
@@ -58,6 +58,10 @@
             aria-label="Список чатов"></div>
 
           <div class="sidebar-footer">
+            <label class="model-picker sidebar-model-picker">
+              <span id="model-name" class="hidden"></span>
+              <select id="model-select" aria-label="Выбрать модель"></select>
+            </label>
             <button id="logout" class="quiet-button hidden" type="button">Выйти</button>
           </div>
         </aside>
@@ -108,10 +112,10 @@
             <textarea id="message-input" rows="1"
               placeholder="Напишите сообщение…" aria-label="Ваше сообщение"></textarea>
             <div class="composer-toolbar">
-              <label class="model-picker">
-                <span id="model-name" class="hidden"></span>
-                <select id="model-select" aria-label="Выбрать модель"></select>
-              </label>
+              <select id="reasoning-select" class="composer-chip"
+                aria-label="Уровень рассуждений" disabled>
+                <option value="low">Рассуждение: low</option>
+              </select>
               <button id="web-search-toggle" class="composer-chip" type="button"
                 aria-pressed="false" disabled>◎ Умный поиск</button>
               <span class="composer-spacer"></span>

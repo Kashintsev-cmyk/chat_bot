@@ -14,7 +14,7 @@ class UserSettings:
     model: str
     system: str = ""
     reasoning_effort: str = "low"
-    verbosity: str = "medium"
+    verbosity: str = "low"
     # Внутренний общий предел ответа. 0 — максимум текущей модели.
     # Пользовательской настройки этого значения в интерфейсе нет.
     max_tokens: int = 0
@@ -63,7 +63,7 @@ class UserSettings:
         if not caps.verbosity:
             self.verbosity = ""
         elif self.verbosity not in caps.verbosity_levels:
-            self.verbosity = "medium"
+            self.verbosity = "low"
 
         if self.max_tokens > 0:
             self.max_tokens = min(self.max_tokens, caps.max_output_tokens)

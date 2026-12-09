@@ -814,6 +814,8 @@ class BotApp:
         history_before: int | None = None,
         file_parts: list[dict[str, object]] | None = None,
         return_completion: bool = False,
+        reasoning_effort: str | None = None,
+        reasoning_effort_override: bool = False,
     ) -> Completion | None:
         async with session.lock:
             s = session.settings
@@ -900,7 +902,12 @@ class BotApp:
                     compression_state=session.compression,
                     system=s.system,
                     max_tokens=s.max_tokens,
-                    reasoning_effort=s.reasoning_effort,
+                    reasoning_effort=(
+                        reasoning_effort
+                        if reasoning_effort is not None
+                        else s.reasoning_effort
+                    ),
+                    reasoning_effort_override=reasoning_effort_override,
                     verbosity=s.verbosity,
                     web_search=s.web_search,
                     web_search_engine=web_search_engine_for_model(s.model) or "exa",

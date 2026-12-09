@@ -29,6 +29,26 @@ UNIVERSAL_REASONING_LEVELS: tuple[str, ...] = (
     "max",
 )
 
+# Проверенные уровни reasoning из справочника agent-coder и живых запросов.
+# Для остальных моделей веб-селектор reasoning не предлагает.
+REASONING_EFFORT_LEVELS_BY_MODEL: dict[str, tuple[str, ...]] = {
+    "deepseek/deepseek-v4.1-flash-1017": (
+        "none",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max",
+    ),
+    "deepseek/deepseek-v4-pro-0813": ("none", "low", "medium", "high", "xhigh", "max"),
+    "openai/gpt-6-luna": ("none", "low", "medium", "high", "xhigh", "max"),
+    "openai/gpt-6.1-terra": ("none", "low", "medium", "high", "xhigh", "max"),
+    "openai/gpt-6.1-sol": ("low", "medium", "high", "xhigh", "max"),
+    "anthropic/claude-haiku-5.5": ("low", "medium", "high", "xhigh", "max"),
+    "anthropic/claude-sonnet-5.5": ("low", "medium", "high", "xhigh", "max"),
+    "anthropic/claude-opus-5.5": ("low", "medium", "high", "xhigh", "max"),
+}
+
 # probe 2026-11-16: все 8 принимают все 5 уровней verbosity.
 # Ограничение: probe не различает «принято и применено» от «принято и
 # проигнорировано» (как reasoning_tokens у Claude). Кнопку показываем,

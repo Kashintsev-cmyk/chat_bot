@@ -189,7 +189,7 @@ def test_web_assets_are_served() -> None:
     )
     assert 'src="/icons/brand-star.svg"' in index.text
     prism_script = '<script src="/vendor/prism.min.js" data-manual defer></script>'
-    app_script = '<script src="/app.js?v=message-time-md-v2" defer></script>'
+    app_script = '<script src="/app.js?v=attachment-remove-v1" defer></script>'
     assert prism_script in index.text
     assert app_script in index.text
     assert index.text.index(prism_script) < index.text.index(app_script)

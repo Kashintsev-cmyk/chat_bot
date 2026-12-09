@@ -45,6 +45,7 @@ async def complete_with_ptl_retry(
     web_search: bool = False,
     web_search_engine: str = "exa",
     web_search_max_results: int = 5,
+    reasoning_effort_override: bool = False,
     tools: list[dict[str, Any]] | None = None,
     tool_handler: Callable[[str, dict[str, Any]], str] | None = None,
     trace: Callable[[dict[str, Any]], None] | None = None,
@@ -86,6 +87,7 @@ async def complete_with_ptl_retry(
                     web_search=web_search,
                     web_search_engine=web_search_engine,
                     web_search_max_results=web_search_max_results,
+                    reasoning_effort_override=reasoning_effort_override,
                     **call_kwargs,
                     **extra,
                 )
