@@ -325,12 +325,27 @@ def create_web_app(settings: Settings, bot_app: BotApp) -> FastAPI:
         return {"bot_username": settings.web_bot_username, **public_config_policy()}
 
     @app.get("/api/history")
-    async def history(request: Request) -> dict[str, Any]:
+    async def history(
+        request: Request, session_id: str | None = None
+    ) -> dict[str, Any]:
         user_id = authenticated_user(request)
-        session = await bot_app.store.ensure_loaded(user_id)
+        await bot_app.store.ensure_loaded(user_id)
+        if session_id:
+            session = None
+            session_name = None
+            for item in bot_app.store.list_sessions(user_id):
+                if item.id == session_id:
+                    session = item.session
+                    session_name = item.name
+                    break
+            if session is None:
+                raise HTTPException(status_code=404, detail="Сессия не найдена")
+        else:
+            session = bot_app.store.get(user_id)
+            session_name = bot_app.store.active_name(user_id)
         async with session.lock:
             return {
-                "session_name": bot_app.store.active_name(user_id),
+                "session_name": session_name,
                 "model": session.settings.model,
                 "web_search": session.settings.web_search,
                 "summary": session.compression.summary,
@@ -395,7 +410,16 @@ def create_web_app(settings: Settings, bot_app: BotApp) -> FastAPI:
         session = bot_app.store.select(user_id, payload.session_id)
         if session is None:
             raise HTTPException(status_code=404, detail="Сессия не найдена")
-        await bot_app.store.save(user_id, session)
+
+        async def _persist_active() -> None:
+            try:
+                await bot_app.store.save(user_id, session)
+            except Exception:
+                logger.exception(
+                    "не удалось сохранить активную сессию чата %s", user_id
+                )
+
+        asyncio.create_task(_persist_active())
         return {
             "id": bot_app.store.active_id(user_id),
             "name": bot_app.store.active_name(user_id),

@@ -20,6 +20,11 @@ scrollToBottomButton.addEventListener("click", () => {
 });
 const sendButton = $("#send-button");
 let csrfToken = "";
+const historyCache = new Map();
+const HISTORY_CACHE_TTL_MS = 30_000;
+function invalidateHistory(sessionId) {
+  if (sessionId) historyCache.delete(sessionId);
+}
 let webSearchEnabled = false;
 const modelWebSearch = new Map();
 const PRISM_LANGUAGES = new Map([
@@ -382,8 +387,21 @@ function moveChatSearch(direction) {
   updateChatSearchSelection();
 }
 
-async function loadHistory() {
-  const data = await api("/api/history");
+async function loadHistory(sessionId) {
+  if (sessionId) {
+    const cached = historyCache.get(sessionId);
+    if (cached && Date.now() - cached.ts < HISTORY_CACHE_TTL_MS) {
+      renderHistory(cached.data);
+      return;
+    }
+  }
+  const query = sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : "";
+  const data = await api(`/api/history${query}`);
+  if (sessionId) historyCache.set(sessionId, { data, ts: Date.now() });
+  renderHistory(data);
+}
+
+function renderHistory(data) {
   $("#session-name").textContent = data.session_name || "Основная";
   $("#model-name").textContent = data.model || "";
   $("#input-tokens").textContent = Number(data.total_input_tokens || 0).toLocaleString("ru-RU");
@@ -397,15 +415,12 @@ async function loadHistory() {
   $("#context-usage").textContent =
     `${contextTokens.toLocaleString("ru-RU")} / ${contextBudget.toLocaleString("ru-RU")}`;
   messageList.replaceChildren();
-
   if (data.summary) {
-    $("#summary").textContent =
-      `Краткая память предыдущей истории:\n${data.summary}`;
+    $("#summary").textContent = `Краткая память предыдущей истории:\n${data.summary}`;
     $("#summary").classList.remove("hidden");
   } else {
     $("#summary").classList.add("hidden");
   }
-
   for (const message of data.messages || []) {
     addMessage(message.role, message.content, message.created_at);
   }
@@ -427,6 +442,14 @@ async function loadModels(selectedModel) {
     select.append(option);
   }
   updateWebSearchButton();
+}
+
+function updateActiveSession(sessionId) {
+  document.querySelectorAll(".session-row").forEach((r) => {
+    const isActive = r.dataset.sessionId === String(sessionId);
+    r.classList.toggle("active", isActive);
+    r.querySelector(".session-item")?.setAttribute("aria-selected", String(isActive));
+  });
 }
 
 async function loadSessions() {
@@ -891,6 +914,7 @@ $("#session-list").addEventListener("click", async (event) => {
           body: JSON.stringify({ session_id: sessionId, name: name.trim() }),
         });
         await loadSessions();
+        invalidateHistory(sessionId);
         if (wasActive) await loadHistory();
       } else if (action.dataset.action === "delete") {
         if (!window.confirm(`Удалить сессию «${sessionName}»? Это действие нельзя отменить.`)) return;
@@ -899,6 +923,7 @@ $("#session-list").addEventListener("click", async (event) => {
           body: JSON.stringify({ session_id: sessionId }),
         });
         await loadSessions();
+        invalidateHistory(sessionId);
         await loadHistory();
       } else if (action.dataset.action === "download") {
         const response = await fetch(
@@ -924,15 +949,18 @@ $("#session-list").addEventListener("click", async (event) => {
   }
 
   if (event.target.closest(".session-item")) {
+    const sessionId = row.dataset.sessionId;
+    updateActiveSession(sessionId);
+    $("#sessions-sidebar").classList.remove("open");
+    hideSidebarSearch();
     try {
-      await api("/api/sessions/select", {
-        method: "POST",
-        body: JSON.stringify({ session_id: row.dataset.sessionId }),
-      });
-      await loadSessions();
-      await loadHistory();
-      $("#sessions-sidebar").classList.remove("open");
-      hideSidebarSearch();
+      await Promise.all([
+        api("/api/sessions/select", {
+          method: "POST",
+          body: JSON.stringify({ session_id: sessionId }),
+        }),
+        loadHistory(sessionId),
+      ]);
     } catch (error) {
       $("#status").textContent = error.message;
       await loadSessions();
