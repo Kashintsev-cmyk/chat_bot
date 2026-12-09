@@ -840,8 +840,20 @@ function hideSidebarSearch() {
   }
 }
 
+function closeSidebar() {
+  const sidebar = $("#sessions-sidebar");
+  if (!sidebar.classList.contains("open")) return;
+
+  sidebar.classList.remove("open");
+  hideSidebarSearch();
+  $("#sidebar-overlay").classList.add("hidden");
+  updateSessionsToggle();
+}
+
 $("#mobile-menu-toggle").addEventListener("click", () => {
-  $("#sessions-sidebar").classList.add("open");
+  const sidebar = $("#sessions-sidebar");
+  sidebar.classList.add("open");
+  $("#sidebar-overlay").classList.remove("hidden");
   showSidebarSearch();
   updateSessionsToggle();
 });
@@ -870,17 +882,18 @@ $("#mobile-new-session").addEventListener("click", () => {
 
 sessionsToggle.addEventListener("click", () => {
   const sidebar = $("#sessions-sidebar");
-  const workspace = document.querySelector(".workspace");
 
   if (sidebar.classList.contains("open")) {
-    sidebar.classList.remove("open");
-    hideSidebarSearch();
+    closeSidebar();
   } else {
     sidebar.classList.add("open");
+    $("#sidebar-overlay").classList.remove("hidden");
     showSidebarSearch();
+    updateSessionsToggle();
   }
-  updateSessionsToggle();
 });
+
+$("#sidebar-overlay").addEventListener("click", closeSidebar);
 
 updateSessionsToggle();
 
@@ -986,8 +999,7 @@ $("#session-list").addEventListener("click", async (event) => {
   if (event.target.closest(".session-item")) {
     const sessionId = row.dataset.sessionId;
     updateActiveSession(sessionId);
-    $("#sessions-sidebar").classList.remove("open");
-    hideSidebarSearch();
+    closeSidebar();
     try {
       await Promise.all([
         api("/api/sessions/select", {
@@ -1011,6 +1023,7 @@ document.addEventListener("click", (event) => {
 
 document.addEventListener("keydown", (event) => {
   if (event.key !== "Escape") return;
+  closeSidebar();
   document.querySelectorAll(".session-menu").forEach((menu) => menu.classList.add("hidden"));
   document.querySelectorAll(".session-more").forEach((button) => button.setAttribute("aria-expanded", "false"));
 });

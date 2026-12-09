@@ -1823,6 +1823,13 @@ button { color: inherit; }
   grid-template-columns: minmax(0, 1fr);
   grid-template-areas: "conversation";
 }
+.sidebar-overlay {
+  position: fixed;
+  z-index: 39;
+  inset: 0;
+  background: rgb(0 0 0 / 48%);
+}
+
 .sessions-sidebar {
   position: fixed;
   z-index: 40;
