@@ -43,18 +43,18 @@ function updateReasoningOptions(modelId, preferred = $("#reasoning-select").valu
   const select = $("#reasoning-select");
   const levels = modelReasoningLevels.get(modelId) || [];
   const labels = {
-    none: "Без рассуждений",
-    low: "Низкие",
-    medium: "Средние",
-    high: "Высокие",
-    xhigh: "Очень высокие",
-    max: "Максимальные",
+    none: "none",
+    low: "low",
+    medium: "medium",
+    high: "high",
+    xhigh: "xhigh",
+    max: "max",
   };
   select.replaceChildren();
   for (const level of levels) {
     const option = document.createElement("option");
     option.value = level;
-    option.textContent = `Рассуждение: ${labels[level] || level}`;
+    option.textContent = labels[level] || level;
     select.append(option);
   }
   select.disabled = levels.length === 0;

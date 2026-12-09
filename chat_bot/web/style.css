@@ -952,16 +952,27 @@ button { color: inherit; }
   margin: 0;
 }
 .composer-chip {
-  min-height: 34px;
-  padding: 6px 11px;
+  box-sizing: border-box;
+  height: 36px;
+  min-height: 36px;
+  padding: 0 11px;
   border: 1px solid #484848;
-  border-radius: 999px;
+  border-radius: 10px;
   color: #cfcfcf;
   background: #292929;
   font: inherit;
   font-size: 12px;
+  line-height: 1;
   white-space: nowrap;
   cursor: pointer;
+}
+.composer select.composer-chip {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 28px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none' stroke='%23cfcfcf' stroke-width='1.5'%3E%3Cpath d='m3 4 3 3 3-3'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
 }
 .composer-chip:hover:not(:disabled) { background: #373737; }
 .composer-chip[aria-pressed="true"] {
@@ -978,7 +989,11 @@ button { color: inherit; }
   .composer-toolbar { gap: 6px; }
   .composer .model-picker { flex: 0 1 auto; }
   .composer #model-select { max-width: 36vw; font-size: 11px; }
-  .composer-chip { padding: 6px 9px; font-size: 11px; }
+  .composer-chip {
+    padding: 0 9px;
+    font-size: 11px;
+  }
+  .composer select.composer-chip { padding-right: 26px; }
 }
 
 /* Compact model picker and context indicator at the end of session stats */
@@ -990,7 +1005,13 @@ button { color: inherit; }
 .context-usage { margin-left: 4px; }
 @media (max-width: 767px) {
   .composer #model-select { max-width: 34vw; padding: 6px 22px 6px 8px; }
-  .context-usage { flex-basis: 100%; margin-left: 0; }
+  .context-usage {
+    flex-basis: 100%;
+    margin-left: 0;
+  }
+  .context-usage #session-cost {
+    white-space: nowrap;
+  }
 }
 
 /* Mobile: sidebar overlays the chat only while explicitly opened */
