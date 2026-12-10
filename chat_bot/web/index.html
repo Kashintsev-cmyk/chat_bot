@@ -13,26 +13,6 @@
   <link rel="icon" type="image/svg+xml" href="/icons/brand-star.svg">
   <link rel="apple-touch-icon" href="/icons/apple-touch-icon-180.png">
   <link rel="stylesheet" href="/vendor/prism-vsc-dark-plus.min.css">
-  <style>
-    :root[data-debug-layout="1"] .mobile-topbar,
-    :root[data-debug-layout="1"] .mobile-topbar-actions,
-    :root[data-debug-layout="1"] .mobile-topbar > .conversation-title,
-    :root[data-debug-layout="1"] #chat-search,
-    :root[data-debug-layout="1"] .conversation,
-    :root[data-debug-layout="1"] .chat-heading,
-    :root[data-debug-layout="1"] .conversation-title {
-      outline: 1px solid #ff4d4d !important;
-      outline-offset: -1px;
-    }
-    :root[data-debug-layout="1"] .mobile-topbar { outline-color: #f0c000 !important; }
-    :root[data-debug-layout="1"] .mobile-topbar-actions { background-color: rgb(255 0 0 / 10%); }
-    :root[data-debug-layout="1"] #chat-search { outline-color: #55e6ff !important; }
-  </style>
-  <script>
-    if (new URLSearchParams(window.location.search).get("debug-layout") === "1") {
-      document.documentElement.dataset.debugLayout = "1";
-    }
-  </script>
   <link rel="stylesheet" href="/style.css?v=sticky-code-toolbar-v1">
 </head>
 <body>
