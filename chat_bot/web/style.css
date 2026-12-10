@@ -8,6 +8,12 @@
   --brand-mark-gap: 38px;
   --brand-top-offset: calc(env(safe-area-inset-top) + 10px);
   --brand-top-offset-wide: calc(max(8px, env(safe-area-inset-top)) + 8px);
+  --pill-bg: #292929;
+  --pill-border: #343434;
+  --pill-gap: 3px;
+  --pill-hover: #3a3a3a;
+  --icon-button-size: 32px;
+  --icon-button-size-wide: 34px;
   color-scheme: dark;
   font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   background: #212121;
@@ -1286,8 +1292,10 @@ button { color: inherit; }
     height: 28px;
   }
 
-  .mobile-topbar-actions {
-    flex: 0 0 auto;
+  .conversation .mobile-topbar-actions:not(.search-open) {
+    flex: 0 0 116px;
+    width: 116px;
+    min-width: 116px;
     margin-left: 0;
   }
 
@@ -1385,20 +1393,19 @@ button { color: inherit; }
   z-index: var(--z-floating-control);
   display: flex;
   align-items: center;
-  gap: 3px;
-  padding: 3px;
-  border: 1px solid #343434;
+  gap: var(--pill-gap);
+  padding: var(--pill-gap);
+  border: 1px solid var(--pill-border);
   border-radius: 999px;
-  background: #292929;
+  background: var(--pill-bg);
 }
 
 .mobile-action {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  flex: 0 0 34px;
-  width: 34px;
-  height: 32px;
+  flex: 0 0 var(--icon-button-size-wide);
+  height: var(--icon-button-size);
   padding: 0;
   border: 0;
   border-radius: 50%;
@@ -1409,7 +1416,7 @@ button { color: inherit; }
   cursor: pointer;
 }
 
-.mobile-action:hover { background: #3a3a3a; }
+.mobile-action:hover { background: var(--pill-hover); }
 
 #mobile-menu-toggle { order: 0; }
 #mobile-new-session { order: 1; }
@@ -1481,19 +1488,19 @@ button { color: inherit; }
   display: flex;
   flex: 0 0 auto;
   align-items: center;
-  gap: 3px;
-  padding: 3px;
-  border: 1px solid #343434;
+  gap: var(--pill-gap);
+  padding: var(--pill-gap);
+  border: 1px solid var(--pill-border);
   border-radius: 999px;
-  background: #292929;
+  background: var(--pill-bg);
 }
 .sidebar-top-actions .sidebar-search-button,
 .sidebar-top-actions .menu-toggle {
   display: inline-flex;
-  flex: 0 0 32px;
-  width: 32px;
-  min-height: 32px;
-  height: 32px;
+  flex: 0 0 var(--icon-button-size);
+  width: var(--icon-button-size);
+  min-height: var(--icon-button-size);
+  height: var(--icon-button-size);
   align-items: center;
   justify-content: center;
   padding: 0;
@@ -1540,20 +1547,20 @@ button { color: inherit; }
   display: flex;
   flex: 0 0 auto;
   align-items: center;
-  gap: 3px;
-  padding: 3px;
-  border: 1px solid #343434;
+  gap: var(--pill-gap);
+  padding: var(--pill-gap);
+  border: 1px solid var(--pill-border);
   border-radius: 999px;
-  background: #292929;
+  background: var(--pill-bg);
 }
 
 .sessions-sidebar:not(.open) .sidebar-top-actions .sidebar-search-button,
 .sessions-sidebar:not(.open) .sidebar-top-actions .menu-toggle {
   display: inline-flex;
-  flex: 0 0 32px;
-  width: 32px;
-  min-height: 32px;
-  height: 32px;
+  flex: 0 0 var(--icon-button-size);
+  width: var(--icon-button-size);
+  min-height: var(--icon-button-size);
+  height: var(--icon-button-size);
 }
 
 /* Search remains in the sidebar only when the sidebar hosts it. */
@@ -1847,4 +1854,24 @@ button { color: inherit; }
   width: 100%;
   max-width: none;
   margin: 0;
+}
+
+/* Opt-in layout diagnostics: open the app with ?layout-debug in the URL. */
+.layout-debug-panel {
+  position: fixed;
+  z-index: 99999;
+  right: 8px;
+  bottom: max(8px, env(safe-area-inset-bottom));
+  left: 8px;
+  max-height: 40vh;
+  overflow: auto;
+  margin: 0;
+  padding: 8px;
+  border: 1px solid #888;
+  border-radius: 8px;
+  color: #fff;
+  background: rgb(0 0 0 / 90%);
+  font: 10px/1.35 monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }

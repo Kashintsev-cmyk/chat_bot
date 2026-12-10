@@ -8,6 +8,46 @@ const messageList = $("#messages");
 const scrollToBottomButton = $("#scroll-to-bottom");
 const input = $("#message-input");
 
+if (new URLSearchParams(location.search).has("layout-debug")) {
+  const debugPanel = document.createElement("pre");
+  debugPanel.className = "layout-debug-panel";
+  debugPanel.setAttribute("aria-label", "Диагностика мобильной раскладки");
+  document.body.append(debugPanel);
+
+  const updateLayoutDebug = () => {
+    const selectors = [
+      ".mobile-topbar", ".mobile-topbar-actions", "#mobile-menu-toggle",
+      "#mobile-new-session", "#mobile-search-toggle", "#chat-search",
+      ".conversation-title",
+    ];
+    const lines = [`viewport: ${innerWidth} × ${innerHeight}`];
+    for (const selector of selectors) {
+      const element = document.querySelector(selector);
+      if (!element) continue;
+      const rect = element.getBoundingClientRect();
+      const style = getComputedStyle(element);
+      lines.push(
+        `${selector}: ${Math.round(rect.x)},${Math.round(rect.y)} `
+        + `${Math.round(rect.width)}×${Math.round(rect.height)} `
+        + `display=${style.display} flex=${style.flex} `
+        + `hidden=${element.classList.contains("hidden")}`,
+      );
+    }
+    debugPanel.textContent = lines.join("\n");
+  };
+  window.addEventListener("resize", updateLayoutDebug);
+  const observedElements = [
+    ".mobile-topbar", ".mobile-topbar-actions", "#mobile-menu-toggle",
+    "#mobile-new-session", "#mobile-search-toggle", "#chat-search",
+    ".conversation-title",
+  ].map((selector) => document.querySelector(selector)).filter(Boolean);
+  const layoutObserver = new MutationObserver(updateLayoutDebug);
+  for (const element of observedElements) {
+    layoutObserver.observe(element, { attributes: true, attributeFilter: ["class", "style"] });
+  }
+  updateLayoutDebug();
+}
+
 function updateScrollToBottomButton() {
   const distance = messageList.scrollHeight - messageList.scrollTop
     - messageList.clientHeight;
