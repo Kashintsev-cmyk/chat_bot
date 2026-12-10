@@ -272,6 +272,11 @@ def test_web_can_create_and_switch_sessions() -> None:
     assert created.json()["name"] == "Веб-сессия"
     assert client.get("/api/history").json()["messages"] == []
 
+    repeated = client.post("/api/sessions", json={}, headers=headers)
+    assert repeated.status_code == 200
+    assert repeated.json()["id"] == new_id
+    assert len(client.get("/api/sessions").json()["sessions"]) == 2
+
     second_chat = client.post(
         "/api/chat",
         json={"message": "сообщение второй сессии"},

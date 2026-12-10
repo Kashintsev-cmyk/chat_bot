@@ -397,7 +397,16 @@ def create_web_app(settings: Settings, bot_app: BotApp) -> FastAPI:
         check_origin(request)
         check_csrf(request)
         await bot_app.store.ensure_loaded(user_id)
-        session = bot_app.store.create(user_id, payload.name)
+        sessions = bot_app.store.list_sessions(user_id)
+        empty_session = next(
+            (item for item in reversed(sessions) if not item.session.history),
+            None,
+        )
+        if empty_session is not None and len(sessions) > 1:
+            session = bot_app.store.select(user_id, empty_session.id)
+            assert session is not None
+        else:
+            session = bot_app.store.create(user_id, payload.name)
         await bot_app.store.save(user_id, session)
         return {
             "id": bot_app.store.active_id(user_id),

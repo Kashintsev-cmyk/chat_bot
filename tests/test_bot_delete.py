@@ -118,11 +118,14 @@ async def test_new_session_creates_another_after_active_empty_session_has_conten
     app, store = _app()
     await store.ensure_loaded(CHAT)
     await _press(app, "st:sessions:new")
+    await store.ensure_loaded(CHAT)
     store.get(CHAT).add("user", "новая тема", store.max_history)
+    populated_id = store.active_id(CHAT)
 
     await _press(app, "st:sessions:new")
 
-    assert store.count(CHAT) == 3
+    assert store.count(CHAT) == 2
+    assert store.active_id(CHAT) != populated_id
     assert store.history_len(CHAT, store.active_id(CHAT)) == 0
 
 

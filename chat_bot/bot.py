@@ -1186,14 +1186,16 @@ class BotApp:
             await self._show_sessions(msg, chat_id, callback)
         elif data == f"{kb.CB_SESSIONS}:new":
             sessions = self.store.list_sessions(chat_id)
-            active_session = next(
-                item for item in sessions if item.id == self.store.active_id(chat_id)
+            empty_session = next(
+                (item for item in reversed(sessions) if not item.session.history),
+                None,
             )
-            if len(sessions) > 1 and not active_session.session.history:
-                new_session = active_session.session
+            if len(sessions) > 1 and empty_session is not None:
+                new_session = self.store.select(chat_id, empty_session.id)
+                assert new_session is not None
                 text = (
                     "↩️ Уже есть пустая сессия: "
-                    f"<b>{html.escape(active_session.name)}</b>."
+                    f"<b>{html.escape(empty_session.name)}</b>."
                 )
             else:
                 new_session = self.store.create(chat_id)
