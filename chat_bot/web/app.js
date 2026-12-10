@@ -825,6 +825,7 @@ function updateSessionsToggle() {
 function clearSearchModes() {
   const conversation = document.querySelector(".conversation");
   conversation.classList.remove("search-topbar", "search-sidebar");
+  document.querySelector(".mobile-topbar").classList.remove("search-open");
   document.querySelector(".mobile-topbar-actions").classList.remove("search-open");
   document.querySelector(".sidebar-top-actions").classList.remove("search-open");
 }
@@ -834,6 +835,12 @@ function openSearch(host) {
   const conversation = document.querySelector(".conversation");
   clearSearchModes();
   conversation.classList.add(host);
+  if (host === "search-topbar") {
+    document.querySelector(".mobile-topbar-actions").classList.add("search-open");
+    document.querySelector(".mobile-topbar").classList.add("search-open");
+  } else {
+    document.querySelector(".sidebar-top-actions").classList.add("search-open");
+  }
   panel.classList.remove("hidden");
   $("#chat-search-input").focus();
 }
@@ -864,14 +871,12 @@ $("#mobile-menu-toggle").addEventListener("click", () => {
 $("#mobile-search-toggle").addEventListener("click", () => {
   const actions = document.querySelector(".mobile-topbar-actions");
   if (actions.classList.contains("search-open")) return;
-  actions.classList.add("search-open");
   openSearch("search-topbar");
 });
 
 $("#chat-search-toggle").addEventListener("click", () => {
   const actions = document.querySelector(".sidebar-top-actions");
   if (actions.classList.contains("search-open")) return;
-  actions.classList.add("search-open");
   openSearch("search-sidebar");
 });
 

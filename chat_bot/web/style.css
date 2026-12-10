@@ -1292,9 +1292,11 @@ button { color: inherit; }
 
 @media (max-width: 767px) {
   .mobile-topbar {
+    position: relative;
     display: flex;
     align-items: center;
-    justify-content: space-between;
+    justify-content: flex-start;
+    gap: 10px;
     width: 100%;
     min-height: calc(48px + env(safe-area-inset-top));
     padding: env(safe-area-inset-top) 4px 0 max(4px, calc(var(--toolbar-inline-inset) - 14px));
@@ -1308,6 +1310,8 @@ button { color: inherit; }
 
   .mobile-topbar-actions {
     display: flex;
+    margin-left: 0;
+    flex: 0 0 auto;
     align-items: center;
     gap: 3px;
     padding: 3px;
@@ -1318,6 +1322,7 @@ button { color: inherit; }
 
   .mobile-action {
     display: inline-flex;
+    flex: 0 0 34px;
     align-items: center;
     justify-content: center;
     width: 34px;
@@ -1340,7 +1345,14 @@ button { color: inherit; }
     padding: 0 0 8px;
   }
 
-  .conversation-title { display: none; }
+  .conversation .mobile-topbar > .conversation-title {
+    display: flex;
+    flex-direction: column;
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+
+  .conversation-title h1 { font-size: 16px; }
 
   .sessions-sidebar.open {
     width: min(380px, 92vw);
@@ -1358,37 +1370,9 @@ button { color: inherit; }
   }
 }
 
-/* Mobile only: logo left, actions right; search pops out over the chat */
-@media (max-width: 767px) {
-  .mobile-topbar {
-    justify-content: space-between;
-    gap: 12px;
-  }
+/* Mobile shell: logo left, action group right; the sidebar hides the group. */
 
-  .mobile-topbar-actions {
-    margin-left: auto;
-    flex: 0 0 auto;
-  }
-
-  .mobile-action {
-    flex: 0 0 34px;
-  }
-}
-
-/* Mobile: keep logo and action group together on the left */
-@media (max-width: 767px) {
-  .mobile-topbar {
-    justify-content: flex-start;
-    gap: 10px;
-  }
-
-  .mobile-topbar-actions {
-    margin-left: 0;
-    flex: 0 0 auto;
-  }
-}
-
-/* Search panel: single source for both hosts (topbar and sidebar). */
+/* Shared search panel styles; layout differences are expressed by host tokens. */
 .chat-search {
   display: flex;
   align-items: center;
@@ -1444,39 +1428,45 @@ button { color: inherit; }
 
 .search-nav-button:hover { background: #3a3a3a; }
 
-/* The pill belongs to the button group, not to the search field. */
-@keyframes search-pill-in {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-
-/* Inline search grows after the magnifier without covering other actions */
 .mobile-topbar-actions {
   position: relative;
   z-index: var(--z-floating-control);
-  transition: width 180ms ease;
 }
 
-/* One button order at every width: menu, new session, search. */
 #mobile-menu-toggle { order: 0; }
 #mobile-new-session { order: 1; }
 #mobile-search-toggle { order: 3; }
 #chat-search { order: 2; }
 
+.conversation-title { min-width: 0; }
+.conversation-title h1 {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The title leaves the flow when the pill opens, so the pill grows and covers it.
+   The host selectors below are more specific, so this state must match them. */
+.mobile-topbar.search-open > .conversation-title,
+.conversation .mobile-topbar.search-open > .conversation-title {
+  display: block;
+  flex: 0 0 0;
+  width: 0;
+  min-width: 0;
+  max-width: 0;
+  overflow: hidden;
+  margin: 0;
+  padding: 0;
+  visibility: hidden;
+}
 .mobile-topbar-actions.search-open #mobile-search-toggle { display: none; }
 
 .mobile-topbar-actions.search-open {
-  position: relative;
-  inset: auto;
-  display: flex;
   flex: 1 1 auto;
-  width: auto;
-  max-width: none;
   min-width: 0;
   margin-left: 0;
   justify-content: flex-start;
   overflow: hidden;
-  animation: search-pill-in 160ms ease;
 }
 
 .mobile-topbar-actions.search-open #mobile-menu-toggle,
@@ -1484,9 +1474,6 @@ button { color: inherit; }
   display: inline-flex;
   flex: 0 0 34px;
 }
-
-.mobile-topbar-actions.search-open #mobile-menu-toggle { order: 0; }
-.mobile-topbar-actions.search-open #mobile-new-session { order: 1; }
 
 .mobile-topbar-actions.search-open .chat-search:not(.hidden) {
   position: static;
@@ -1502,7 +1489,13 @@ button { color: inherit; }
   border-radius: 0;
   background: transparent;
   box-shadow: none;
-  animation: none;
+}
+
+.mobile-topbar-actions.search-open .chat-search input {
+  flex: 1 1 90px;
+  min-width: 0;
+  width: auto;
+  background: transparent;
 }
 
 /* Same compact icon toolbar on desktop and mobile */
@@ -1594,11 +1587,7 @@ button { color: inherit; }
   height: 32px;
 }
 
-.sessions-sidebar:not(.open) .sidebar-top-actions .chat-search {
-  display: none !important;
-}
-
-
+/* Search remains in the sidebar only when the sidebar hosts it. */
 /* Refined expanded-sidebar header layout */
 .sessions-sidebar.open .sidebar-top {
   display: grid;
@@ -1634,11 +1623,12 @@ button { color: inherit; }
   font-size: 20px;
 }
 
+/* The sidebar can host search on its own toolbar; keep its field compact. */
 .sessions-sidebar.open .sidebar-top-actions .chat-search:not(.hidden) {
-  position: static !important;
+  position: static;
   grid-column: 1 / -1;
   grid-row: 2;
-  display: flex !important;
+  display: flex;
   width: 100%;
   min-width: 0;
   margin: 0;
@@ -1738,6 +1728,7 @@ button { color: inherit; }
 
   .mobile-topbar-actions {
     display: flex;
+    flex: 0 0 auto;
     align-items: center;
     gap: 3px;
     padding: 3px;
@@ -1768,16 +1759,27 @@ button { color: inherit; }
   #mobile-search-toggle,
   #mobile-new-session { display: none; }
 
+  .conversation .mobile-topbar > .conversation-title {
+    display: flex;
+    flex-direction: column;
+    flex: 0 1 auto;
+    min-width: 0;
+    margin-right: auto;
+  }
+
   .conversation {
     width: min(100%, 1100px);
     padding: 0 40px;
   }
 
   .conversation .chat-heading {
-}
-
-
-
+    display: flex;
+    min-height: 64px;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 18px;
+    padding: 8px 0 12px;
+  }
 }
 
 /* Standalone PWA: avoid extra bottom gap below session stats. */
@@ -1785,10 +1787,7 @@ button { color: inherit; }
   .session-stats { padding-bottom: 0; }
 }
 
-
-
-
-/* Desktop: use the same mobile topbar and menu controls. */
+/* Desktop: use the shared topbar and the same expanding search pill as mobile. */
 @media (min-width: 768px) {
   .conversation .mobile-topbar {
     position: fixed;
@@ -1805,15 +1804,17 @@ button { color: inherit; }
     padding: 0;
   }
 
-  /* Pill grows to fill the free space beside the brand. */
   .conversation .mobile-topbar-actions {
     flex: 0 1 auto;
     min-width: 0;
   }
 
+  /* Same scheme as mobile: the pill grows and the title leaves the flow. */
   .conversation.search-topbar .mobile-topbar-actions.search-open {
     flex: 1 1 auto;
-    overflow: visible;
+    min-width: 0;
+    max-width: none;
+    width: auto;
   }
 
   .conversation .mobile-brand {
@@ -1832,16 +1833,8 @@ button { color: inherit; }
   }
 
   .conversation #mobile-search-toggle,
-  .conversation #mobile-new-session {
-    display: inline-flex;
-  }
+  .conversation #mobile-new-session { display: inline-flex; }
 
-  /* Search stays hidden while the panel is open, on every width. */
-  .conversation.search-topbar #mobile-search-toggle {
-    display: none;
-  }
-
-  /* Desktop: same scheme as mobile — pin mark and title, keep brand in flow. */
   .sessions-sidebar.open .sidebar-brand-info .brand-mark {
     --brand-top: var(--brand-top-offset-wide);
   }
