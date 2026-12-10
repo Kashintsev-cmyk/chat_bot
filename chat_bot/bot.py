@@ -1185,10 +1185,25 @@ class BotApp:
         if data == kb.CB_SESSIONS:
             await self._show_sessions(msg, chat_id, callback)
         elif data == f"{kb.CB_SESSIONS}:new":
-            new_session = self.store.create(chat_id)
+            sessions = self.store.list_sessions(chat_id)
+            active_session = next(
+                item for item in sessions if item.id == self.store.active_id(chat_id)
+            )
+            if len(sessions) > 1 and not active_session.session.history:
+                new_session = active_session.session
+                text = (
+                    "↩️ Уже есть пустая сессия: "
+                    f"<b>{html.escape(active_session.name)}</b>."
+                )
+            else:
+                new_session = self.store.create(chat_id)
+                text = (
+                    "🆕 Начата новая сессия: "
+                    f"<b>{html.escape(self.store.active_name(chat_id))}</b>."
+                )
             await self.store.save(chat_id, new_session)
             await msg.edit_text(
-                f"🆕 Начата новая сессия: <b>{html.escape(self.store.active_name(chat_id))}</b>.",
+                text,
                 reply_markup=kb.main_menu_keyboard(
                     get_model(new_session.settings.model)
                 ),

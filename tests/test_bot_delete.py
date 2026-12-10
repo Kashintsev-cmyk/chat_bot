@@ -98,6 +98,35 @@ async def _press(app: BotApp, data: str) -> None:
 
 
 @pytest.mark.asyncio
+async def test_repeated_new_session_reuses_empty_session(sent: Sent) -> None:
+    app, store = _app()
+    await store.ensure_loaded(CHAT)
+
+    await _press(app, "st:sessions:new")
+    empty_id = store.active_id(CHAT)
+    await _press(app, "st:sessions:new")
+
+    assert store.count(CHAT) == 2
+    assert store.active_id(CHAT) == empty_id
+    assert "Уже есть пустая сессия" in sent.texts[-1]
+
+
+@pytest.mark.asyncio
+async def test_new_session_creates_another_after_active_empty_session_has_content(
+    sent: Sent,
+) -> None:
+    app, store = _app()
+    await store.ensure_loaded(CHAT)
+    await _press(app, "st:sessions:new")
+    store.get(CHAT).add("user", "новая тема", store.max_history)
+
+    await _press(app, "st:sessions:new")
+
+    assert store.count(CHAT) == 3
+    assert store.history_len(CHAT, store.active_id(CHAT)) == 0
+
+
+@pytest.mark.asyncio
 async def test_delete_button_shows_confirmation_without_deleting(
     sent: Sent,
 ) -> None:

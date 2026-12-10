@@ -9,17 +9,17 @@ const scrollToBottomButton = $("#scroll-to-bottom");
 const input = $("#message-input");
 
 if (new URLSearchParams(location.search).has("layout-debug")) {
+  document.documentElement.classList.add("layout-debug");
   const debugPanel = document.createElement("pre");
   debugPanel.className = "layout-debug-panel";
   debugPanel.setAttribute("aria-label", "Диагностика мобильной раскладки");
   document.body.append(debugPanel);
 
+  const selectors = [
+    "#sessions-sidebar", ".sidebar-brand-info .brand-mark",
+    ".sidebar-brand-info .brand-name", "#new-session",
+  ];
   const updateLayoutDebug = () => {
-    const selectors = [
-      ".mobile-topbar", ".mobile-topbar-actions", "#mobile-menu-toggle",
-      "#mobile-new-session", "#mobile-search-toggle", "#chat-search",
-      ".conversation-title",
-    ];
     const lines = [`viewport: ${innerWidth} × ${innerHeight}`];
     for (const selector of selectors) {
       const element = document.querySelector(selector);
@@ -36,11 +36,8 @@ if (new URLSearchParams(location.search).has("layout-debug")) {
     debugPanel.textContent = lines.join("\n");
   };
   window.addEventListener("resize", updateLayoutDebug);
-  const observedElements = [
-    ".mobile-topbar", ".mobile-topbar-actions", "#mobile-menu-toggle",
-    "#mobile-new-session", "#mobile-search-toggle", "#chat-search",
-    ".conversation-title",
-  ].map((selector) => document.querySelector(selector)).filter(Boolean);
+  const observedElements = selectors
+    .map((selector) => document.querySelector(selector)).filter(Boolean);
   const layoutObserver = new MutationObserver(updateLayoutDebug);
   for (const element of observedElements) {
     layoutObserver.observe(element, { attributes: true, attributeFilter: ["class", "style"] });
@@ -848,20 +845,6 @@ $("#chat-form").addEventListener("submit", async (event) => {
   }
 });
 
-const sessionsToggle = $("#sessions-toggle");
-
-function updateSessionsToggle() {
-  const sidebar = $("#sessions-sidebar");
-  const expanded = sidebar.classList.contains("open");
-
-  sessionsToggle.setAttribute("aria-expanded", String(expanded));
-  sessionsToggle.setAttribute(
-    "aria-label",
-    expanded ? "Свернуть боковое меню" : "Открыть боковое меню",
-  );
-  sessionsToggle.textContent = expanded ? "×" : "☰";
-}
-
 function clearSearchModes() {
   const conversation = document.querySelector(".conversation");
   conversation.classList.remove("search-topbar", "search-sidebar");
@@ -898,14 +881,12 @@ function closeSidebar() {
   document.querySelector(".conversation").classList.remove("search-sidebar");
   document.querySelector(".sidebar-top-actions").classList.remove("search-open");
   $("#sidebar-overlay").classList.add("hidden");
-  updateSessionsToggle();
 }
 
 $("#mobile-menu-toggle").addEventListener("click", () => {
   const sidebar = $("#sessions-sidebar");
   sidebar.classList.add("open");
   $("#sidebar-overlay").classList.remove("hidden");
-  updateSessionsToggle();
 });
 
 $("#mobile-search-toggle").addEventListener("click", () => {
@@ -926,21 +907,7 @@ $("#mobile-new-session").addEventListener("click", () => {
   $("#new-session").click();
 });
 
-sessionsToggle.addEventListener("click", () => {
-  const sidebar = $("#sessions-sidebar");
-
-  if (sidebar.classList.contains("open")) {
-    closeSidebar();
-  } else {
-    sidebar.classList.add("open");
-    $("#sidebar-overlay").classList.remove("hidden");
-    updateSessionsToggle();
-  }
-});
-
 $("#sidebar-overlay").addEventListener("click", closeSidebar);
-
-updateSessionsToggle();
 
 $("#model-select").addEventListener("change", async (event) => {
   try {
