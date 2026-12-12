@@ -40,7 +40,7 @@ def test_main_menu_no_reasoning_but_verbosity_for_claude():
 def test_main_menu_does_not_show_max_tokens():
     for mid in (
         "anthropic/claude-haiku-5.5",
-        "deepseek/deepseek-v4-pro-0813",
+        "deepseek/deepseek-v4.1-flash-1017",
     ):
         m = get_model(mid)
         assert m is not None
@@ -82,15 +82,15 @@ def test_models_keyboard_has_tier_headers():
 
 
 def test_model_card_shows_badges():
-    m = get_model("deepseek/deepseek-v4-pro-0813")
+    m = get_model("deepseek/deepseek-v4.1-flash-1017")
     assert m is not None
     text = model_card_text(m, is_current=False)
     assert "🔧 tools" in text
-    assert "👁 vision" not in text  # text-only модель
+    assert "🌐 web" not in text
 
 
 def test_settings_text_hides_reasoning_when_unsupported():
-    m = get_model("deepseek/deepseek-v4-pro-0813")
+    m = get_model("deepseek/deepseek-v4.1-flash-1017")
     assert m is not None
     m_no = type(m)(
         id=m.id,

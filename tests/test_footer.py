@@ -134,10 +134,10 @@ def test_footer_fallback_uses_price_tier_not_compression_threshold() -> None:
     """У OpenAI ценовой тир 272K: 200K input наценки не даёт, 300K — даёт ×2."""
     below = Completion(text="ok", input_tokens=200_000, output_tokens=0, cost=None)
     above = Completion(text="ok", input_tokens=300_000, output_tokens=0, cost=None)
-    f_below = _cost_footer("openai/gpt-6.1-sol", below)
-    f_above = _cost_footer("openai/gpt-6.1-sol", above)
-    assert f"{200_000 * 213.69686 / 1e6:.2f}₽" in f_below
-    assert f"{300_000 * 213.69686 / 1e6 * 2:.2f}₽" in f_above
+    f_below = _cost_footer("openai/gpt-6.2-sol", below)
+    f_above = _cost_footer("openai/gpt-6.2-sol", above)
+    assert f"{200_000 * 215.26 / 1e6:.2f}₽" in f_below
+    assert f"{300_000 * 215.26 / 1e6 * 2:.2f}₽" in f_above
 
 
 # ---------- формат стоимости: мелкие суммы не «0.00₽» ----------

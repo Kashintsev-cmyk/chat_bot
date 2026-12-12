@@ -28,7 +28,7 @@ def test_clamp_reasoning_cleared_when_no_grading():
 
 
 def test_clamp_valid_reasoning_unchanged():
-    m = get_model("deepseek/deepseek-v4-pro-0813")
+    m = get_model("deepseek/deepseek-v4.1-flash-1017")
     assert m is not None
     s = _settings(m.id, reasoning_effort="xhigh")
     s.clamp_to_model(m)
@@ -36,7 +36,7 @@ def test_clamp_valid_reasoning_unchanged():
 
 
 def test_clamp_model_without_reasoning():
-    m = get_model("deepseek/deepseek-v4-pro-0813")
+    m = get_model("deepseek/deepseek-v4.1-flash-1017")
     assert m is not None
     # DeepSeek Pro reasoning поддерживает (probe подтвердил), но проверим
     # механику: если бы caps.reasoning был False — сброс в "".
@@ -84,10 +84,11 @@ def test_clamp_all_models_idempotent():
         "anthropic/claude-sonnet-5.5",
         "anthropic/claude-opus-5.5",
         "deepseek/deepseek-v4.1-flash-1017",
-        "deepseek/deepseek-v4-pro-0813",
+        "anthropic/claude-fable-5.2",
         "openai/gpt-6-luna",
-        "openai/gpt-6.1-terra",
-        "openai/gpt-6.1-sol",
+        "google/gemini-4-hydrogen",
+        "openai/gpt-6.2-sol",
+        "google/gemini-4-neon",
     ):
         m = get_model(mid)
         assert m is not None
@@ -100,7 +101,7 @@ def test_clamp_all_models_idempotent():
 
 def test_clamp_disables_web_search_on_model_without_it():
     """У DeepSeek поиска нет — тумблер обязан сброситься, иначе 400 от провайдера."""
-    m = get_model("deepseek/deepseek-v4-pro-0813")
+    m = get_model("deepseek/deepseek-v4.1-flash-1017")
     assert m is not None
     s = _settings(m.id, web_search=True)
     s.clamp_to_model(m)

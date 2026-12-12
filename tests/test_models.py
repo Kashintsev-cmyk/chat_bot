@@ -8,7 +8,7 @@ from chat_bot.models import (
 
 
 def test_model_count():
-    assert len(MODELS) == 10
+    assert len(MODELS) == 9
 
 
 def test_unique_ids():
@@ -21,30 +21,15 @@ def test_valid_tier():
 
 
 def test_legacy_model_ids_resolve_to_current_models():
-    for legacy_id, model in (
-        ("openai/gpt-6-luna-pro", "openai/gpt-6-luna"),
-        ("openai/gpt-6.1-terra-pro", "openai/gpt-6.1-terra"),
-        ("openai/gpt-6.1-sol-pro", "openai/gpt-6.1-sol"),
-    ):
+    for legacy_id, model in (("openai/gpt-6-luna-pro", "openai/gpt-6-luna"),):
         assert canonical_model_id(legacy_id) == model
         assert get_model(legacy_id) is get_model(model)
 
 
 def test_reasoning_capabilities_match_registry():
-    for model_id, model in MODELS.items():
-        if model_id == "qwen/qwen3-coder":
-            assert not model.capabilities.reasoning
-            assert model.capabilities.reasoning_levels == ()
-        else:
-            assert model.capabilities.reasoning
-            assert model.capabilities.reasoning_levels[0] == "low"
-
-
-def test_deepseek_pro_text_only():
-    m = MODELS["deepseek/deepseek-v4-pro-0813"]
-    assert not m.capabilities.vision
-    assert not m.capabilities.file_input
-    assert not m.capabilities.web_search
+    for _model_id, model in MODELS.items():
+        assert model.capabilities.reasoning
+        assert model.capabilities.reasoning_levels[0] == "low"
 
 
 def test_deepseek_flash_no_file_no_web():
@@ -66,17 +51,16 @@ def test_tier_a_distribution():
     counts = dict.fromkeys(TIERS, 0)
     for m in MODELS.values():
         counts[m.tier] += 1
-    assert counts == {"fast": 3, "balanced": 6, "premium": 1}
+    assert counts == {"fast": 3, "balanced": 4, "premium": 2}
 
 
-def test_premium_is_opus_only():
-    premium = [m for m in MODELS.values() if m.tier == "premium"]
-    assert len(premium) == 1
-    assert premium[0].id == "anthropic/claude-opus-5.5"
+def test_premium_models():
+    premium = {m.id for m in MODELS.values() if m.tier == "premium"}
+    assert premium == {"anthropic/claude-opus-5.5", "anthropic/claude-fable-5.2"}
 
 
 def test_sol_pro_in_balanced():
-    assert MODELS["openai/gpt-6.1-sol"].tier == "balanced"
+    assert MODELS["openai/gpt-6.2-sol"].tier == "balanced"
 
 
 def test_long_context_threshold_reasonable():

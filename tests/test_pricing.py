@@ -33,23 +33,23 @@ HAIKU = "anthropic/claude-haiku-5.5"
 SONNET = "anthropic/claude-sonnet-5.5"
 OPUS = "anthropic/claude-opus-5.5"
 LUNA = "openai/gpt-6-luna"
-TERRA = "openai/gpt-6.1-terra"
-SOL = "openai/gpt-6.1-sol"
+SOL = "openai/gpt-6.2-sol"
 FLASH = "deepseek/deepseek-v4.1-flash-1017"
-DEEPSEEK = "deepseek/deepseek-v4-pro-0813"
+FABLE = "anthropic/claude-fable-5.2"
+HYDROGEN = "google/gemini-4-hydrogen"
+NEON = "google/gemini-4-neon"
 
 # Цены из API, ₽ за 1M токенов: (prompt, completion, cache_read).
 API_PRICES: dict[str, tuple[float, float, float]] = {
     FLASH: (5.288997, 29.383318, 0.293833),
     HAIKU: (10.684843, 53.424215, 1.068484),
     LUNA: (10.684843, 53.424215, 1.068484),
-    DEEPSEEK: (19.74559, 59.23677, 0.628269),
-    "google/gemini-3.1-flash-lite": (26.988845, 161.93307, 2.6988845),
-    "qwen/qwen3-coder": (32.386614, 107.95538, 10.795538),
-    TERRA: (106.84843, 534.24215, 5.342422),
+    HYDROGEN: (161.45, 807.24, 0.0),
     SONNET: (213.69686, 1068.4843, 10.684843),
-    SOL: (213.69686, 1068.4843, 10.684843),
+    SOL: (215.26, 1076.32, 0.0),
+    NEON: (322.90, 1614.48, 0.0),
     OPUS: (427.39372, 2136.9686, 21.369686),
+    FABLE: (861.05, 4305.27, 0.0),
 }
 
 
@@ -76,7 +76,7 @@ def test_all_tariffs_are_positive() -> None:
     for tariff in TARIFFS.values():
         assert tariff.input_price > 0
         assert tariff.output_price > 0
-        assert tariff.cache_read_price > 0
+        assert tariff.cache_read_price >= 0
         assert tariff.cache_read_price < tariff.input_price
 
 
@@ -125,7 +125,7 @@ def test_haiku_tier_is_100k_x5() -> None:
 
 def test_openai_tier_is_272k_x2() -> None:
     """RouterAI: y OpenAI порог 272K и ×2, а не 100K ×5 как у Claude Haiku."""
-    for model in (LUNA, TERRA, SOL):
+    for model in (LUNA, SOL):
         tier = long_context_tier(model)
         assert tier is not None
         assert (tier.threshold, tier.factor) == (272_000, 2.0)
@@ -139,16 +139,15 @@ def test_claude_sonnet_and_opus_have_no_tier() -> None:
 def test_deepseek_has_no_length_tier() -> None:
     """У DeepSeek тир time-of-day (по времени суток), длины промпта он не касается."""
     assert long_context_tier(FLASH) is None
-    assert long_context_tier(DEEPSEEK) is None
 
 
 def test_openai_no_surcharge_below_272k() -> None:
     cost = estimate_cost(SOL, 200_000, 0)
-    assert cost == pytest.approx(200_000 * 213.69686 / 1_000_000)
+    assert cost == pytest.approx(200_000 * 215.26 / 1_000_000)
 
 
 def test_openai_surcharge_x2_above_272k() -> None:
-    base = 300_000 * 213.69686 / 1_000_000
+    base = 300_000 * 215.26 / 1_000_000
     assert estimate_cost(SOL, 300_000, 0) == pytest.approx(base * 2)
 
 
@@ -167,8 +166,8 @@ def test_claude_sonnet_stays_flat_far_above_threshold() -> None:
 
 def test_deepseek_stays_flat_above_128k() -> None:
     """Раньше здесь ошибочно применялось ×5 по порогу 128K."""
-    cost = estimate_cost(DEEPSEEK, 400_000, 0)
-    assert cost == pytest.approx(400_000 * 19.74559 / 1_000_000)
+    cost = estimate_cost(FLASH, 400_000, 0)
+    assert cost == pytest.approx(400_000 * 5.288997 / 1_000_000)
 
 
 # ---------- чтение из префиксного кэша ----------
@@ -209,7 +208,7 @@ def test_cache_read_applies_tier_factor_too() -> None:
 
 def test_deepseek_threshold_is_128k() -> None:
     """У DeepSeek порог сжатия 128K — глобальная константа 100K дала бы раньше."""
-    assert long_context_threshold(DEEPSEEK) == 128_000
+    assert long_context_threshold(FLASH) == 128_000
 
 
 def test_claude_threshold_is_100k() -> None:
@@ -218,7 +217,7 @@ def test_claude_threshold_is_100k() -> None:
 
 def test_openai_threshold_matches_price_tier() -> None:
     """Порог сжатия не должен срабатывать раньше реального тира удорожания."""
-    for model in (LUNA, TERRA, SOL):
+    for model in (LUNA, SOL):
         assert long_context_threshold(model) == 272_000
 
 
@@ -237,7 +236,7 @@ def test_explicit_threshold_overrides_registry() -> None:
 def test_explicit_threshold_can_disable_tier() -> None:
     """Явный порог выше длины промпта — наценки нет, множитель модели не мешает."""
     assert estimate_cost(SOL, 300_000, 0, threshold=1_000_000) == pytest.approx(
-        300_000 * 213.69686 / 1_000_000
+        300_000 * 215.26 / 1_000_000
     )
 
 
@@ -269,7 +268,7 @@ def test_compression_budget_never_reaches_price_tier() -> None:
 
 def test_compression_budget_equals_context_budget_without_tier() -> None:
     """Модель без ценового тира — бюджет берётся из реестра как есть."""
-    for model in (FLASH, DEEPSEEK, SONNET, OPUS):
+    for model in (FLASH, SONNET, OPUS):
         assert long_context_tier(model) is None
         assert compression_budget(model) == MODELS[model].capabilities.context_budget
 

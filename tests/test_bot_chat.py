@@ -268,14 +268,14 @@ async def test_verbosity_survives_model_switch() -> None:
     app, store = _app(llm)
     session = store.get(UID)
     session.settings.verbosity = "high"
-    target = get_model("openai/gpt-6.1-sol")
+    target = get_model("openai/gpt-6.2-sol")
     assert target is not None
     session.settings.model = target.id
     session.settings.clamp_to_model(target)
 
     await app._chat(FakeMessage(), session, "привет")  # type: ignore[arg-type]
 
-    assert llm.calls[0]["model"] == "openai/gpt-6.1-sol"
+    assert llm.calls[0]["model"] == "openai/gpt-6.2-sol"
     assert llm.calls[0]["verbosity"] == "high"
 
 

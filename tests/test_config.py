@@ -175,10 +175,8 @@ def test_web_search_engine_defaults_follow_model_family() -> None:
         "deepseek/deepseek-v4.1-flash-1017": None,
         "anthropic/claude-haiku-5.5": "exa",
         "openai/gpt-6-luna": "native",
-        "deepseek/deepseek-v4-pro-0813": None,
-        "openai/gpt-6.1-terra": "native",
         "anthropic/claude-sonnet-5.5": "exa",
-        "openai/gpt-6.1-sol": "native",
+        "openai/gpt-6.2-sol": "native",
         "anthropic/claude-opus-5.5": "exa",
     }
     for model_id, engine in expected.items():

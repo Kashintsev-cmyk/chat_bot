@@ -255,14 +255,14 @@ def test_session_drops_images_beyond_limit() -> None:
 
 
 def test_vision_switch_keyboard_excludes_current() -> None:
-    current = get_model("deepseek/deepseek-v4-pro-0813")
+    current = get_model("anthropic/claude-sonnet-5.5")
     markup = kb.vision_switch_keyboard(current)
     labels = [b.text for row in markup.inline_keyboard for b in row]
     assert current.title not in labels  # type: ignore[union-attr]
 
 
 def test_vision_switch_keyboard_only_vision_models() -> None:
-    markup = kb.vision_switch_keyboard(get_model("deepseek/deepseek-v4-pro-0813"))
+    markup = kb.vision_switch_keyboard(get_model("anthropic/claude-sonnet-5.5"))
     callbacks = [b.callback_data or "" for row in markup.inline_keyboard for b in row]
     from chat_bot.models import MODEL_IDS, MODELS
 
@@ -272,7 +272,7 @@ def test_vision_switch_keyboard_only_vision_models() -> None:
 
 
 def test_vision_switch_keyboard_prefers_same_tier() -> None:
-    current = get_model("deepseek/deepseek-v4-pro-0813")  # balanced
+    current = get_model("anthropic/claude-sonnet-5.5")  # balanced
     markup = kb.vision_switch_keyboard(current)
     first = markup.inline_keyboard[0][0]
     idx = int((first.callback_data or "").rsplit(":", 1)[1])
@@ -282,8 +282,8 @@ def test_vision_switch_keyboard_prefers_same_tier() -> None:
 
 
 def test_vision_unsupported_text_mentions_model() -> None:
-    model = get_model("deepseek/deepseek-v4-pro-0813")
-    assert "DeepSeek V4 Pro" in kb.vision_unsupported_text(model)
+    model = get_model("deepseek/deepseek-v4.1-flash-1017")
+    assert "DeepSeek V4.1 Flash" in kb.vision_unsupported_text(model)
 
 
 # ---------- очистка картинок при смене модели ----------

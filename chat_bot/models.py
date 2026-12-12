@@ -40,13 +40,14 @@ REASONING_EFFORT_LEVELS_BY_MODEL: dict[str, tuple[str, ...]] = {
         "xhigh",
         "max",
     ),
-    "deepseek/deepseek-v4-pro-0813": ("none", "low", "medium", "high", "xhigh", "max"),
     "openai/gpt-6-luna": ("none", "low", "medium", "high", "xhigh", "max"),
-    "openai/gpt-6.1-terra": ("none", "low", "medium", "high", "xhigh", "max"),
-    "openai/gpt-6.1-sol": ("low", "medium", "high", "xhigh", "max"),
+    "openai/gpt-6.2-sol": ("low", "medium", "high", "xhigh", "max"),
     "anthropic/claude-haiku-5.5": ("low", "medium", "high", "xhigh", "max"),
-    "anthropic/claude-sonnet-5.5": ("low", "medium", "high", "xhigh", "max"),
+    "anthropic/claude-sonnet-5.5": ("low", "medium", "high", "xhigh"),
     "anthropic/claude-opus-5.5": ("low", "medium", "high", "xhigh", "max"),
+    "anthropic/claude-fable-5.2": ("low", "medium", "high", "xhigh", "max"),
+    "google/gemini-4-neon": ("low", "medium", "high", "xhigh", "max"),
+    "google/gemini-4-hydrogen": ("low", "medium", "high", "xhigh", "max"),
 }
 
 # probe 2026-11-16: все 8 принимают все 5 уровней verbosity.
@@ -229,69 +230,7 @@ MODELS: dict[str, ModelInfo] = {
             context_budget=250_000,
         ),
     ),
-    "google/gemini-3.1-flash-lite": ModelInfo(
-        id="google/gemini-3.1-flash-lite",
-        title="Gemini 3.1 Flash Lite",
-        description="Быстрая и недорогая модель для повседневных вопросов.",
-        tier="balanced",
-        capabilities=_caps(
-            reasoning=True,
-            reasoning_effort=False,
-            vision=True,
-            file_input=True,
-            tools=True,
-            web_search=False,
-            verbosity=False,
-            context_window=1_048_576,
-            context_budget=150_000,
-        ),
-    ),
     # --- ⚖️ balanced ---
-    "qwen/qwen3-coder": ModelInfo(
-        id="qwen/qwen3-coder",
-        title="Qwen3 Coder",
-        description="Специализированная модель для написания и анализа кода.",
-        tier="balanced",
-        capabilities=_caps(
-            reasoning=False,
-            reasoning_effort=False,
-            vision=False,
-            file_input=False,
-            tools=True,
-            web_search=False,
-            verbosity=False,
-            context_window=262_144,
-            context_budget=150_000,
-        ),
-    ),
-    "deepseek/deepseek-v4-pro-0813": ModelInfo(
-        id="deepseek/deepseek-v4-pro-0813",
-        title="DeepSeek V4 Pro",
-        description="Средняя цена. Только текст и tools (без vision/web).",
-        tier="balanced",
-        capabilities=_caps(
-            reasoning_effort=True,  # endpoints: 1/20
-            vision=False,
-            file_input=False,
-            web_search=False,
-            sampling_controls=DEEPSEEK_SAMPLING,
-            context_window=1_048_576,
-            long_context_threshold=128_000,
-            context_budget=400_000,
-        ),
-    ),
-    "openai/gpt-6.1-terra": ModelInfo(
-        id="openai/gpt-6.1-terra",
-        title="GPT-6.1 Terra",
-        description="Дорогая, полный toolset, сильный reasoning.",
-        tier="balanced",
-        capabilities=_caps(
-            reasoning_effort=False,  # endpoints: 0/4
-            context_window=1_050_000,
-            long_context_threshold=272_000,
-            context_budget=250_000,
-        ),
-    ),
     "anthropic/claude-sonnet-5.5": ModelInfo(
         id="anthropic/claude-sonnet-5.5",
         title="Claude Sonnet 5.5",
@@ -303,16 +242,38 @@ MODELS: dict[str, ModelInfo] = {
             context_budget=400_000,
         ),
     ),
-    "openai/gpt-6.1-sol": ModelInfo(
-        id="openai/gpt-6.1-sol",
-        title="GPT-6.1 Sol",
+    "openai/gpt-6.2-sol": ModelInfo(
+        id="openai/gpt-6.2-sol",
+        title="GPT-6.2 Sol",
         description="Топовая OpenAI. Дорогая, полный toolset.",
         tier="balanced",
         capabilities=_caps(
-            reasoning_effort=False,  # endpoints: 0/4
+            reasoning_effort=True,
             context_window=1_050_000,
             long_context_threshold=272_000,
             context_budget=250_000,
+        ),
+    ),
+    "google/gemini-4-hydrogen": ModelInfo(
+        id="google/gemini-4-hydrogen",
+        title="Gemini 4 Hydrogen",
+        description="Быстрая и универсальная модель Google.",
+        tier="balanced",
+        capabilities=_caps(
+            reasoning_effort=True,
+            context_window=1_048_576,
+            context_budget=200_000,
+        ),
+    ),
+    "google/gemini-4-neon": ModelInfo(
+        id="google/gemini-4-neon",
+        title="Gemini 4 Neon",
+        description="Мощная модель Google для сложных задач.",
+        tier="balanced",
+        capabilities=_caps(
+            reasoning_effort=True,
+            context_window=1_048_576,
+            context_budget=200_000,
         ),
     ),
     # --- 💎 premium ---
@@ -323,6 +284,17 @@ MODELS: dict[str, ModelInfo] = {
         tier="premium",
         capabilities=_caps(
             reasoning_effort=False,  # endpoints: 0/6
+            context_window=1_000_000,
+            context_budget=400_000,
+        ),
+    ),
+    "anthropic/claude-fable-5.2": ModelInfo(
+        id="anthropic/claude-fable-5.2",
+        title="Claude Fable 5.2",
+        description="Флагман Anthropic. Максимальная глубина анализа.",
+        tier="premium",
+        capabilities=_caps(
+            reasoning_effort=True,
             context_window=1_000_000,
             context_budget=400_000,
         ),

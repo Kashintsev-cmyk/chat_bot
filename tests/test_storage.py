@@ -140,8 +140,8 @@ def test_restore_falls_back_to_default_model_when_unknown() -> None:
 
 
 def test_restore_migrates_legacy_model_id() -> None:
-    legacy_id = "openai/gpt-6.1-sol-pro"
-    current_id = "openai/gpt-6.1-sol"
+    legacy_id = "openai/gpt-6-luna-pro"
+    current_id = "openai/gpt-6-luna"
     raw = _dump(_settings(legacy_id))
 
     restored = restore(raw, _settings(), 40)
