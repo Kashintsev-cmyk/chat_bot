@@ -123,7 +123,7 @@ async def test_file_tool_is_available_only_to_configured_telegram_id(
     monkeypatch.setattr(bot_module, "complete_with_ptl_retry", fake_ptl)
 
     await app._chat(
-        FakeMessage(),
+        FakeMessage(),  # type: ignore[arg-type]
         store.get(UID),
         "прочитай README",
         history_before=0,
@@ -148,7 +148,7 @@ async def test_file_tool_is_available_only_to_configured_telegram_id(
     other_app, other_store = _app(other_llm)
     other_app.settings = app.settings
     await other_app._chat(
-        FakeMessage(user_id=UID + 1),
+        FakeMessage(user_id=UID + 1),  # type: ignore[arg-type]
         other_store.get(UID + 1),
         "прочитай README",
         history_before=0,
@@ -195,7 +195,7 @@ async def test_authorized_user_reads_file_through_shared_chat_core(tmp_path) -> 
     )
 
     completion = await app._chat(
-        FakeMessage(),
+        FakeMessage(),  # type: ignore[arg-type]
         store.get(UID),
         "Прочитай notes.txt",
         history_before=0,

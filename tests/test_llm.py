@@ -1,4 +1,5 @@
 import asyncio
+from typing import Any, cast
 
 import pytest
 
@@ -317,7 +318,7 @@ async def test_upload_file_sets_expiry() -> None:
             return SimpleNamespace(id="rai_file_test")
 
     client = LLMClient.__new__(LLMClient)
-    client._client = SimpleNamespace(files=FakeFiles())
+    client._client = cast(Any, SimpleNamespace(files=FakeFiles()))
 
     file_id = await client.upload_file("report.pdf", b"%PDF-test", "application/pdf")
 
