@@ -19,9 +19,12 @@
   background: #212121;
   color: #ececec;
   --muted: #a1a1a1;
+  --bg: #212121;
+  --bg-sidebar: #181818;
   --panel: #2f2f2f;
   --line: #303030;
   --accent: #b9a8ff;
+  --radius-mobile-sheet: 38px;
 }
 
 * { box-sizing: border-box; }
@@ -493,7 +496,6 @@ button { color: inherit; }
   padding: 18px 12px 12px;
   background: #191919;
   border: 0;
-  border-right: 1px solid #292929;
   border-radius: 0;
 }
 .new-chat-button {
@@ -739,7 +741,7 @@ button { color: inherit; }
     width: 60px;
     height: 100dvh;
     padding: max(12px, env(safe-area-inset-top)) 7px max(12px, env(safe-area-inset-bottom));
-    border-right: 1px solid #333;
+    border: 0;
     border-radius: 0;
     box-shadow: 4px 0 24px #0004;
   }
@@ -1771,4 +1773,47 @@ button { color: inherit; }
   font: 10px/1.35 monospace;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+/* Меню: выбор модели и «Выйти» друг под другом, чтобы кнопка не уезжала за край */
+.sessions-sidebar.open .sidebar-footer { flex-direction: column; align-items: stretch; gap: 8px; }
+
+/* Телефон боком: освобождаем высоту для переписки */
+@media (pointer: coarse) and (max-height: 500px) {
+  .composer-note { display: none; }
+}
+
+/* PWA на телефоне: 100dvh может не доставать до низа экрана, берём 100vh */
+@media (display-mode: standalone) and (pointer: coarse) {
+  .workspace .sessions-sidebar.open { height: 100vh; }
+  .workspace .sidebar-overlay { bottom: auto; height: 100vh; }
+}
+
+/* iOS PWA: окно короче экрана на высоту статус-бара, пока корень задан в % или dvh */
+@media (display-mode: standalone) and (pointer: coarse) and (orientation: portrait) {
+  html, body, .app { height: 100vh; }
+  .session-stats { padding-bottom: max(6px, calc(env(safe-area-inset-bottom) - 14px)); }
+}
+
+/* Телефон: меню под чатом, чат сдвигается вправо со скруглением */
+@media (max-width: 767px) {
+  .workspace { overflow: hidden; background: var(--bg-sidebar); }
+  .conversation {
+    position: relative;
+    z-index: 2;
+    background: var(--bg);
+    transition: transform .26s cubic-bezier(.2, .8, .2, 1), border-radius .26s cubic-bezier(.2, .8, .2, 1);
+  }
+  .sessions-sidebar.open { z-index: 1; width: min(320px, 84vw); border: 0; border-radius: 0; box-shadow: none; background: var(--bg-sidebar); }
+  .sessions-sidebar.open ~ .conversation {
+    transform: translateX(min(320px, 84vw));
+    border-radius: var(--radius-mobile-sheet);
+    overflow: hidden;
+    border-left: 1px solid rgba(255, 255, 255, 0.08);
+    box-shadow: -12px 0 36px rgba(0, 0, 0, 0.55);
+  }
+  .sidebar-overlay { background: transparent; z-index: 3; left: min(320px, 84vw); }
+}
+@media (max-width: 767px) and (prefers-reduced-motion: reduce) {
+  .conversation { transition: none; }
 }
