@@ -1,69 +1,49 @@
 "use strict";
 
 const $ = (selector) => document.querySelector(selector);
+
+// --- Элементы, которые используются в нескольких местах -------------------
 const loginView = $("#login-view");
 const chatView = $("#chat-view");
 const loginError = $("#login-error");
 const messageList = $("#messages");
 const scrollToBottomButton = $("#scroll-to-bottom");
 const input = $("#message-input");
-
-if (new URLSearchParams(location.search).has("layout-debug")) {
-  document.documentElement.classList.add("layout-debug");
-  const debugPanel = document.createElement("pre");
-  debugPanel.className = "layout-debug-panel";
-  debugPanel.setAttribute("aria-label", "Диагностика мобильной раскладки");
-  document.body.append(debugPanel);
-
-  const selectors = [
-    "#sessions-sidebar", ".sidebar-brand-info .brand-mark",
-    ".sidebar-brand-info .brand-name", "#new-session",
-  ];
-  const updateLayoutDebug = () => {
-    const lines = [`viewport: ${innerWidth} × ${innerHeight}`];
-    for (const selector of selectors) {
-      const element = document.querySelector(selector);
-      if (!element) continue;
-      const rect = element.getBoundingClientRect();
-      const style = getComputedStyle(element);
-      lines.push(
-        `${selector}: ${Math.round(rect.x)},${Math.round(rect.y)} `
-        + `${Math.round(rect.width)}×${Math.round(rect.height)} `
-        + `display=${style.display} flex=${style.flex} `
-        + `hidden=${element.classList.contains("hidden")}`,
-      );
-    }
-    debugPanel.textContent = lines.join("\n");
-  };
-  window.addEventListener("resize", updateLayoutDebug);
-  const observedElements = selectors
-    .map((selector) => document.querySelector(selector)).filter(Boolean);
-  const layoutObserver = new MutationObserver(updateLayoutDebug);
-  for (const element of observedElements) {
-    layoutObserver.observe(element, { attributes: true, attributeFilter: ["class", "style"] });
-  }
-  updateLayoutDebug();
-}
-
-function updateScrollToBottomButton() {
-  const distance = messageList.scrollHeight - messageList.scrollTop
-    - messageList.clientHeight;
-  scrollToBottomButton.classList.toggle("hidden", distance <= 120);
-}
-
-messageList.addEventListener("scroll", updateScrollToBottomButton);
-scrollToBottomButton.addEventListener("click", () => {
-  messageList.scrollTo({ top: messageList.scrollHeight, behavior: "smooth" });
-});
 const sendButton = $("#send-button");
+const statusEl = $("#status");
+const summaryEl = $("#summary");
+const sidebar = $("#sessions-sidebar");
+const sidebarOverlay = $("#sidebar-overlay");
+const sessionList = $("#session-list");
+const modelSelect = $("#model-select");
+const reasoningSelect = $("#reasoning-select");
+const webSearchButton = $("#web-search-toggle");
+const topbar = $(".topbar");
+const chatSearch = $("#chat-search");
+const chatSearchInput = $("#chat-search-input");
+const chatSearchCount = $("#chat-search-count");
+const conversation = $(".conversation");
+const fileInput = $("#file-input");
+const selectedFile = $("#selected-file");
+const dropOverlay = $("#drop-overlay");
+
+// Диагностику раскладки грузим отдельным файлом и только по запросу.
+if (new URLSearchParams(location.search).has("layout-debug")) {
+  const script = document.createElement("script");
+  script.src = "/layout-debug.js?v=opt-v3";
+  document.head.append(script);
+}
+
+// --- Состояние ------------------------------------------------------------
 let csrfToken = "";
+let signedIn = false;
+let currentModel = "";
+let webSearchEnabled = false;
+// id модели -> { webSearch, reasoningLevels }
+const models = new Map();
 const historyCache = new Map();
 const HISTORY_CACHE_TTL_MS = 30_000;
-function invalidateHistory(sessionId) {
-  if (sessionId) historyCache.delete(sessionId);
-}
-let webSearchEnabled = false;
-const modelWebSearch = new Map();
+
 const PRISM_LANGUAGES = new Map([
   ["python", "python"], ["py", "python"],
   ["bash", "bash"], ["sh", "bash"], ["shell", "bash"],
@@ -74,41 +54,15 @@ const PRISM_LANGUAGES = new Map([
   ["svg", "markup"], ["css", "css"], ["diff", "diff"], ["patch", "diff"],
 ]);
 
-const modelReasoningLevels = new Map();
-
-function updateReasoningOptions(modelId, preferred = $("#reasoning-select").value) {
-  const select = $("#reasoning-select");
-  const levels = modelReasoningLevels.get(modelId) || [];
-  const labels = {
-    none: "none",
-    low: "low",
-    medium: "medium",
-    high: "high",
-    xhigh: "xhigh",
-    max: "max",
-  };
-  select.replaceChildren();
-  for (const level of levels) {
-    const option = document.createElement("option");
-    option.value = level;
-    option.textContent = labels[level] || level;
-    select.append(option);
-  }
-  select.disabled = levels.length === 0;
-  if (levels.length) {
-    select.value = levels.includes(preferred)
-      ? preferred
-      : (levels.includes("low") ? "low" : levels[0]);
-  }
-}
-
-function updateWebSearchButton() {
-  const button = $("#web-search-toggle");
-  const supported = modelWebSearch.get($("#model-select").value) === true;
-  button.disabled = !supported;
-  button.setAttribute("aria-pressed", String(supported && webSearchEnabled));
-  button.textContent = webSearchEnabled ? "◎ Поиск включён" : "◎ Умный поиск";
-}
+// --- Утилиты --------------------------------------------------------------
+const formatNumber = (value) => Number(value || 0).toLocaleString("ru-RU");
+const formatRub = (value) => `${Number(value || 0).toFixed(2)} ₽`;
+const setStatus = (text) => { statusEl.textContent = text; };
+const setText = (selector, text) => { $(selector).textContent = text; };
+// Плавная прокрутка, если пользователь не просил «меньше анимации».
+const scrollBehavior = () => (
+  window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth"
+);
 
 async function api(path, options = {}) {
   const headers = new Headers(options.headers || {});
@@ -123,13 +77,76 @@ async function api(path, options = {}) {
     credentials: "same-origin",
   });
   const body = await response.json().catch(() => ({}));
+  if (response.status === 401 && signedIn) {
+    // Вход истёк посреди работы: возвращаем на экран входа.
+    showLogin("Сессия истекла. Войдите снова.");
+  }
   if (!response.ok) throw new Error(body.detail || "Ошибка запроса");
   return body;
 }
 
+const post = (path, data = {}) => api(path, { method: "POST", body: JSON.stringify(data) });
+
+// Копирование в буфер. onState получает "done", затем "idle" или "fail".
+async function copyText(text, onState) {
+  try {
+    await navigator.clipboard.writeText(text);
+    onState("done");
+    window.setTimeout(() => onState("idle"), 1500);
+  } catch {
+    onState("fail");
+  }
+}
+
+// --- Модели, рассуждение, веб-поиск --------------------------------------
+function updateReasoningOptions(modelId, preferred = reasoningSelect.value) {
+  const levels = models.get(modelId)?.reasoningLevels || [];
+  reasoningSelect.replaceChildren();
+  for (const level of levels) {
+    const option = document.createElement("option");
+    option.value = level;
+    option.textContent = level;
+    reasoningSelect.append(option);
+  }
+  reasoningSelect.disabled = levels.length === 0;
+  if (levels.length) {
+    reasoningSelect.value = levels.includes(preferred)
+      ? preferred
+      : (levels.includes("low") ? "low" : levels[0]);
+  }
+}
+
+function updateWebSearchButton() {
+  const supported = models.get(modelSelect.value)?.webSearch === true;
+  webSearchButton.disabled = !supported;
+  webSearchButton.setAttribute("aria-pressed", String(supported && webSearchEnabled));
+  webSearchButton.textContent = webSearchEnabled ? "◎ Поиск включён" : "◎ Умный поиск";
+}
+
+async function loadModels(selectedModel) {
+  const data = await api("/api/models");
+  modelSelect.replaceChildren();
+  models.clear();
+
+  for (const model of data.models || []) {
+    const option = document.createElement("option");
+    option.value = model.id;
+    option.textContent = model.title;
+    option.selected = model.id === selectedModel;
+    models.set(model.id, {
+      webSearch: Boolean(model.web_search),
+      reasoningLevels: model.reasoning_levels || [],
+    });
+    modelSelect.append(option);
+  }
+  updateReasoningOptions(selectedModel);
+  updateWebSearchButton();
+}
+
+// --- Вход / выход ---------------------------------------------------------
 function showLogin(error = "") {
+  signedIn = false;
   chatView.classList.add("hidden");
-  $("#logout").classList.add("hidden");
   loginView.classList.remove("hidden");
   if (error) {
     loginError.textContent = error;
@@ -137,6 +154,7 @@ function showLogin(error = "") {
   }
 }
 
+// --- Markdown -------------------------------------------------------------
 // Inline-разметка: `код`, [текст](https://...), **жирный**, *курсив*.
 // Курсив только звёздочками: подчёркивания не трогаем (snake_case, __init__).
 const INLINE_MARKDOWN =
@@ -177,9 +195,56 @@ function appendInlineMarkdown(container, text) {
 
 const MD_HEADING = /^\s{0,3}#{1,6}\s+(.*?)\s*#*\s*$/;
 const MD_BULLET = /^\s{0,3}[-*+]\s+(.*)$/;
+const MD_ORDERED = /^\s{0,3}(\d{1,9})[.)]\s+(.*)$/;
 const MD_QUOTE = /^\s{0,3}>\s?(.*)$/;
+const MD_TABLE_SEPARATOR = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
 
-// Блочная разметка: заголовки, списки, цитаты и абзацы. Строится только DOM.
+function splitTableRow(line) {
+  let row = line.trim();
+  if (row.startsWith("|")) row = row.slice(1);
+  if (row.endsWith("|")) row = row.slice(0, -1);
+  return row.split("|").map((cell) => cell.trim());
+}
+
+function tableAlignment(cell) {
+  const starts = cell.startsWith(":");
+  const ends = cell.endsWith(":");
+  if (starts && ends) return "center";
+  if (ends) return "right";
+  if (starts) return "left";
+  return "";
+}
+
+function renderMarkdownTable(container, header, alignments, rows) {
+  const wrap = document.createElement("div");
+  wrap.className = "md-table-wrap";
+  const table = document.createElement("table");
+  table.className = "md-table";
+
+  const headRow = table.createTHead().insertRow();
+  header.forEach((text, index) => {
+    const th = document.createElement("th");
+    th.scope = "col";
+    if (alignments[index]) th.style.textAlign = alignments[index];
+    appendInlineMarkdown(th, text);
+    headRow.append(th);
+  });
+
+  const body = table.createTBody();
+  for (const cells of rows) {
+    const tr = body.insertRow();
+    header.forEach((_, index) => {
+      const td = tr.insertCell();
+      if (alignments[index]) td.style.textAlign = alignments[index];
+      appendInlineMarkdown(td, cells[index] ?? "");
+    });
+  }
+
+  wrap.append(table);
+  container.append(wrap);
+}
+
+// Блочная разметка: заголовки, списки, цитаты, таблицы и абзацы. Строится только DOM.
 function renderMarkdownText(container, text) {
   const lines = text.split("\n");
   let paragraph = null;
@@ -192,9 +257,32 @@ function renderMarkdownText(container, text) {
     quote = null;
   };
 
-  for (const line of lines) {
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index];
+    const nextLine = lines[index + 1];
+
+    // Таблица: строка заголовка с «|» и сразу за ней строка-разделитель ---.
+    if (
+      line.includes("|") && nextLine !== undefined
+      && nextLine.includes("|") && MD_TABLE_SEPARATOR.test(nextLine)
+    ) {
+      closeBlocks();
+      const header = splitTableRow(line);
+      const alignments = splitTableRow(nextLine).map(tableAlignment);
+      const rows = [];
+      index += 2;
+      while (index < lines.length && lines[index].trim() !== "" && lines[index].includes("|")) {
+        rows.push(splitTableRow(lines[index]));
+        index += 1;
+      }
+      index -= 1;
+      renderMarkdownTable(container, header, alignments, rows);
+      continue;
+    }
+
     const heading = line.match(MD_HEADING);
     const bullet = line.match(MD_BULLET);
+    const ordered = line.match(MD_ORDERED);
     const quoteLine = line.match(MD_QUOTE);
 
     if (heading) {
@@ -206,13 +294,25 @@ function renderMarkdownText(container, text) {
     } else if (bullet) {
       paragraph = null;
       quote = null;
-      if (!list) {
+      if (!list || list.tagName !== "UL") {
         list = document.createElement("ul");
         list.className = "md-list";
         container.append(list);
       }
       const item = document.createElement("li");
       appendInlineMarkdown(item, bullet[1]);
+      list.append(item);
+    } else if (ordered) {
+      paragraph = null;
+      quote = null;
+      if (!list || list.tagName !== "OL") {
+        list = document.createElement("ol");
+        list.className = "md-list";
+        list.start = Number(ordered[1]);
+        container.append(list);
+      }
+      const item = document.createElement("li");
+      appendInlineMarkdown(item, ordered[2]);
       list.append(item);
     } else if (quoteLine) {
       paragraph = null;
@@ -242,6 +342,12 @@ function renderMarkdownText(container, text) {
   }
 }
 
+const CODE_COPY_LABELS = {
+  idle: "Копировать",
+  done: "Скопировано",
+  fail: "Не удалось скопировать",
+};
+
 function renderAssistantText(container, text) {
   const codeFence = /```([^\n`]*)\r?\n([\s\S]*?)```/g;
   let lastIndex = 0;
@@ -261,20 +367,14 @@ function renderAssistantText(container, text) {
     const language = document.createElement("span");
     language.textContent = match[1].trim() || "КОД";
 
+    const codeText = match[2];
     const copy = document.createElement("button");
     copy.type = "button";
     copy.className = "copy-code";
-    copy.textContent = "Копировать";
-    const codeText = match[2];
-    copy.addEventListener("click", async () => {
-      try {
-        await navigator.clipboard.writeText(codeText);
-        copy.textContent = "Скопировано";
-        window.setTimeout(() => { copy.textContent = "Копировать"; }, 1500);
-      } catch {
-        copy.textContent = "Не удалось скопировать";
-      }
-    });
+    copy.textContent = CODE_COPY_LABELS.idle;
+    copy.addEventListener("click", () => copyText(codeText, (state) => {
+      copy.textContent = CODE_COPY_LABELS[state];
+    }));
 
     const pre = document.createElement("pre");
     const code = document.createElement("code");
@@ -283,7 +383,7 @@ function renderAssistantText(container, text) {
     if (prismLanguage) {
       code.classList.add(`language-${prismLanguage}`);
     }
-    code.textContent = match[2];
+    code.textContent = codeText;
     pre.append(code);
     toolbar.append(language, copy);
     panel.append(toolbar, pre);
@@ -299,6 +399,7 @@ function renderAssistantText(container, text) {
   }
 }
 
+// --- Сообщения ------------------------------------------------------------
 function formatMessageTime(createdAt) {
   if (!createdAt) return "";
   const date = new Date(createdAt);
@@ -310,6 +411,13 @@ function formatMessageTime(createdAt) {
     minute: "2-digit",
   });
 }
+
+// [title, aria-label] кнопки копирования сообщения в каждом состоянии.
+const MESSAGE_COPY_LABELS = {
+  idle: ["Копировать сообщение", "Копировать сообщение"],
+  done: ["Скопировано", "Сообщение скопировано"],
+  fail: ["Не удалось скопировать", "Не удалось скопировать сообщение"],
+};
 
 function addMessage(role, text, createdAt = null) {
   const item = document.createElement("article");
@@ -341,28 +449,35 @@ function addMessage(role, text, createdAt = null) {
   const copy = document.createElement("button");
   copy.type = "button";
   copy.className = "message-copy";
-  copy.setAttribute("aria-label", "Копировать сообщение");
-  copy.title = "Копировать сообщение";
   copy.textContent = "⧉";
-  copy.addEventListener("click", async () => {
-    try {
-      await navigator.clipboard.writeText(text);
-      copy.title = "Скопировано";
-      copy.setAttribute("aria-label", "Сообщение скопировано");
-      window.setTimeout(() => {
-        copy.title = "Копировать сообщение";
-        copy.setAttribute("aria-label", "Копировать сообщение");
-      }, 1500);
-    } catch {
-      copy.title = "Не удалось скопировать";
-      copy.setAttribute("aria-label", "Не удалось скопировать сообщение");
-    }
-  });
+  const setCopyState = (state) => {
+    const [title, ariaLabel] = MESSAGE_COPY_LABELS[state];
+    copy.title = title;
+    copy.setAttribute("aria-label", ariaLabel);
+  };
+  setCopyState("idle");
+  copy.addEventListener("click", () => copyText(text, setCopyState));
 
   actions.append(copy);
   item.append(label, content, actions);
   messageList.append(item);
   return item;
+}
+
+// Источники веб-поиска: ссылки внутри сообщения ассистента.
+function appendSources(item, sources) {
+  const box = document.createElement("div");
+  box.className = "message-sources";
+  for (const source of sources || []) {
+    if (!/^https?:\/\//i.test(source.url || "")) continue;
+    const link = document.createElement("a");
+    link.href = source.url;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    link.textContent = source.title || source.url;
+    box.append(link);
+  }
+  if (box.childElementCount) item.append(box);
 }
 
 // Прокрутка ленты: ответ ассистента открываем с его начала, а не с низа.
@@ -372,6 +487,18 @@ function scrollMessageToTop(item) {
   messageList.scrollTop += offset - 8;
 }
 
+function updateScrollToBottomButton() {
+  const distance = messageList.scrollHeight - messageList.scrollTop
+    - messageList.clientHeight;
+  scrollToBottomButton.classList.toggle("hidden", distance <= 120);
+}
+
+messageList.addEventListener("scroll", updateScrollToBottomButton);
+scrollToBottomButton.addEventListener("click", () => {
+  messageList.scrollTo({ top: messageList.scrollHeight, behavior: scrollBehavior() });
+});
+
+// --- Поиск по чату --------------------------------------------------------
 let chatSearchMatches = [];
 let currentChatSearchMatch = -1;
 
@@ -381,11 +508,11 @@ function applyChatSearch() {
   });
   messageList.normalize();
 
-  const query = $("#chat-search-input").value.trim();
+  const query = chatSearchInput.value.trim();
   if (!query) {
     chatSearchMatches = [];
     currentChatSearchMatch = -1;
-    $("#chat-search-count").textContent = "0 / 0";
+    chatSearchCount.textContent = "0 / 0";
     return;
   }
 
@@ -433,12 +560,12 @@ function updateChatSearchSelection() {
     match.classList.toggle("current", index === currentChatSearchMatch);
   });
   const count = chatSearchMatches.length;
-  $("#chat-search-count").textContent = count
+  chatSearchCount.textContent = count
     ? `${currentChatSearchMatch + 1} / ${count}`
     : "0 / 0";
   if (count) {
     chatSearchMatches[currentChatSearchMatch].scrollIntoView({
-      behavior: "smooth",
+      behavior: scrollBehavior(),
       block: "center",
     });
   }
@@ -450,6 +577,66 @@ function moveChatSearch(direction) {
     (currentChatSearchMatch + direction + chatSearchMatches.length) %
     chatSearchMatches.length;
   updateChatSearchSelection();
+}
+
+function openSearch() {
+  topbar.classList.add("search-open");
+  chatSearch.classList.remove("hidden");
+  chatSearchInput.focus();
+}
+
+function closeSearch() {
+  topbar.classList.remove("search-open");
+  chatSearch.classList.add("hidden");
+  chatSearchInput.value = "";
+  applyChatSearch();
+}
+
+$("#search-toggle").addEventListener("click", openSearch);
+$("#chat-search-close").addEventListener("click", closeSearch);
+chatSearchInput.addEventListener("input", applyChatSearch);
+$("#chat-search-prev").addEventListener("click", () => moveChatSearch(-1));
+$("#chat-search-next").addEventListener("click", () => moveChatSearch(1));
+chatSearchInput.addEventListener("keydown", (event) => {
+  if (event.key === "Enter") {
+    event.preventDefault();
+    moveChatSearch(event.shiftKey ? -1 : 1);
+  } else if (event.key === "Escape") {
+    closeSearch();
+  }
+});
+
+// --- История и статистика -------------------------------------------------
+// Блок статистики сессии: один раз в renderHistory и после каждого ответа.
+function renderStats(data) {
+  setText("#input-tokens", formatNumber(data.total_input_tokens));
+  setText("#cached-tokens", formatNumber(data.total_cache_read_tokens));
+  setText("#output-tokens", formatNumber(data.total_output_tokens));
+  setText("#reasoning-tokens", formatNumber(data.total_reasoning_tokens));
+  setText("#session-cost", formatRub(data.total_cost_rub));
+  setText(
+    "#context-usage",
+    `${formatNumber(data.last_context_tokens)} / ${formatNumber(data.context_budget)}`,
+  );
+}
+
+function renderHistory(data) {
+  setText("#session-name", data.session_name || "Основная");
+  currentModel = data.model || "";
+  renderStats(data);
+  webSearchEnabled = Boolean(data.web_search);
+  updateWebSearchButton();
+  messageList.replaceChildren();
+  if (data.summary) {
+    summaryEl.textContent = `Краткая память предыдущей истории:\n${data.summary}`;
+    summaryEl.classList.remove("hidden");
+  } else {
+    summaryEl.classList.add("hidden");
+  }
+  for (const message of data.messages || []) {
+    addMessage(message.role, message.content, message.created_at);
+  }
+  messageList.scrollTop = messageList.scrollHeight;
 }
 
 async function loadHistory(sessionId) {
@@ -466,108 +653,6 @@ async function loadHistory(sessionId) {
   renderHistory(data);
 }
 
-function renderHistory(data) {
-  $("#session-name").textContent = data.session_name || "Основная";
-  $("#model-name").textContent = data.model || "";
-  $("#input-tokens").textContent = Number(data.total_input_tokens || 0).toLocaleString("ru-RU");
-  $("#cached-tokens").textContent = Number(data.total_cache_read_tokens || 0).toLocaleString("ru-RU");
-  $("#output-tokens").textContent = Number(data.total_output_tokens || 0).toLocaleString("ru-RU");
-  $("#reasoning-tokens").textContent = Number(data.total_reasoning_tokens || 0).toLocaleString("ru-RU");
-  $("#session-cost").textContent = `${Number(data.total_cost_rub || 0).toFixed(2)} ₽`;
-  webSearchEnabled = Boolean(data.web_search);
-  updateWebSearchButton();
-  const contextTokens = Number(data.last_context_tokens || 0);
-  const contextBudget = Number(data.context_budget || 0);
-  $("#context-usage").textContent =
-    `${contextTokens.toLocaleString("ru-RU")} / ${contextBudget.toLocaleString("ru-RU")}`;
-  messageList.replaceChildren();
-  if (data.summary) {
-    $("#summary").textContent = `Краткая память предыдущей истории:\n${data.summary}`;
-    $("#summary").classList.remove("hidden");
-  } else {
-    $("#summary").classList.add("hidden");
-  }
-  for (const message of data.messages || []) {
-    addMessage(message.role, message.content, message.created_at);
-  }
-  messageList.scrollTop = messageList.scrollHeight;
-}
-
-async function loadModels(selectedModel) {
-  const data = await api("/api/models");
-  const select = $("#model-select");
-  select.replaceChildren();
-  modelWebSearch.clear();
-  modelReasoningLevels.clear();
-
-  for (const model of data.models || []) {
-    const option = document.createElement("option");
-    option.value = model.id;
-    option.textContent = model.title;
-    option.selected = model.id === selectedModel;
-    modelWebSearch.set(model.id, Boolean(model.web_search));
-    modelReasoningLevels.set(model.id, model.reasoning_levels || []);
-    select.append(option);
-  }
-  updateReasoningOptions(selectedModel);
-  updateWebSearchButton();
-}
-
-function updateActiveSession(sessionId) {
-  document.querySelectorAll(".session-row").forEach((r) => {
-    const isActive = r.dataset.sessionId === String(sessionId);
-    r.classList.toggle("active", isActive);
-    r.querySelector(".session-item")?.setAttribute("aria-selected", String(isActive));
-  });
-}
-
-async function loadSessions() {
-  const data = await api("/api/sessions");
-  const list = $("#session-list");
-  list.replaceChildren();
-
-  for (const session of [...(data.sessions || [])].reverse()) {
-    const row = document.createElement("div");
-    row.className = `session-row${session.active ? " active" : ""}`;
-    row.dataset.sessionId = session.id;
-
-    const name = document.createElement("button");
-    name.type = "button";
-    name.className = "session-item";
-    name.setAttribute("role", "option");
-    name.setAttribute("aria-selected", String(Boolean(session.active)));
-    name.textContent = session.name;
-
-    const more = document.createElement("button");
-    more.type = "button";
-    more.className = "session-more";
-    more.textContent = "⋯";
-    more.setAttribute("aria-label", `Действия: ${session.name}`);
-    more.setAttribute("aria-expanded", "false");
-
-    const menu = document.createElement("div");
-    menu.className = "session-menu hidden";
-    menu.setAttribute("role", "menu");
-
-    for (const [action, label] of [
-      ["rename", "Переименовать"],
-      ["download", "Скачать"],
-      ["delete", "Удалить"],
-    ]) {
-      const button = document.createElement("button");
-      button.type = "button";
-      button.className = `session-menu-action${action === "delete" ? " danger" : ""}`;
-      button.dataset.action = action;
-      button.setAttribute("role", "menuitem");
-      button.textContent = label;
-      menu.append(button);
-    }
-
-    row.append(name, more, menu);
-    list.append(row);
-  }
-}
-
 async function loadBalance() {
   const output = $("#routerai-balance");
   output.textContent = "—";
@@ -581,66 +666,222 @@ async function loadBalance() {
   }
 }
 
-async function enterChat() {
-  await api("/api/me");
-  const csrfCookie = document.cookie
-    .split("; ")
-    .find((part) => part.startsWith("chat_web_csrf="));
-  csrfToken = csrfCookie ? csrfCookie.slice("chat_web_csrf=".length) : "";
-
-  loginView.classList.add("hidden");
-  chatView.classList.remove("hidden");
-  $("#logout").classList.remove("hidden");
-  await loadSessions();
-  await loadHistory();
-  await loadModels($("#model-name").textContent);
-  await loadBalance();
-  input.focus();
+// --- Сессии ---------------------------------------------------------------
+function setRowActive(row, isActive) {
+  row.classList.toggle("active", isActive);
+  const item = row.querySelector(".session-item");
+  if (isActive) item.setAttribute("aria-current", "true");
+  else item.removeAttribute("aria-current");
 }
 
-window.onTelegramAuth = async (user) => {
-  try {
-    loginError.classList.add("hidden");
-    await api("/api/auth/telegram", {
-      method: "POST",
-      body: JSON.stringify({ data: user }),
-    });
-    await enterChat();
-  } catch (error) {
-    showLogin(error.message);
-  }
-};
+function updateActiveSession(sessionId) {
+  document.querySelectorAll(".session-row").forEach((row) => {
+    setRowActive(row, row.dataset.sessionId === String(sessionId));
+  });
+}
 
-async function init() {
+function closeSessionMenus() {
+  document.querySelectorAll(".session-menu").forEach((menu) => menu.classList.add("hidden"));
+  document.querySelectorAll(".session-more").forEach((button) => button.setAttribute("aria-expanded", "false"));
+}
+
+const SESSION_MENU_ACTIONS = [
+  ["rename", "Переименовать"],
+  ["download", "Скачать"],
+  ["delete", "Удалить"],
+];
+
+async function loadSessions() {
+  const data = await api("/api/sessions");
+  sessionList.replaceChildren();
+
+  for (const session of [...(data.sessions || [])].reverse()) {
+    const row = document.createElement("div");
+    row.className = "session-row";
+    row.dataset.sessionId = session.id;
+
+    const name = document.createElement("button");
+    name.type = "button";
+    name.className = "session-item";
+    name.textContent = session.name;
+
+    const more = document.createElement("button");
+    more.type = "button";
+    more.className = "session-more";
+    more.textContent = "⋯";
+    more.setAttribute("aria-label", `Действия: ${session.name}`);
+    more.setAttribute("aria-expanded", "false");
+
+    const menu = document.createElement("div");
+    menu.className = "session-menu hidden";
+    menu.setAttribute("role", "menu");
+
+    for (const [action, label] of SESSION_MENU_ACTIONS) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = `session-menu-action${action === "delete" ? " danger" : ""}`;
+      button.dataset.action = action;
+      button.setAttribute("role", "menuitem");
+      button.textContent = label;
+      menu.append(button);
+    }
+
+    row.append(name, more, menu);
+    sessionList.append(row);
+    setRowActive(row, Boolean(session.active));
+  }
+}
+
+async function createSession() {
   try {
-    const config = await api("/api/config");
-    applyUploadConfig(config);
-    const script = document.createElement("script");
-    script.src = "https://telegram.org/js/telegram-widget.js?22";
-    script.async = true;
-    script.dataset.telegramLogin = config.bot_username;
-    script.dataset.size = "large";
-    script.dataset.radius = "12";
-    script.dataset.requestAccess = "write";
-    script.dataset.onauth = "onTelegramAuth(user)";
-    $("#telegram-login").append(script);
+    await post("/api/sessions");
+    await loadSessions();
+    await loadHistory();
   } catch (error) {
-    showLogin(error.message);
+    setStatus(error.message);
+  }
+}
+
+async function downloadSession(sessionId, sessionName) {
+  const response = await fetch(
+    `/api/sessions/${encodeURIComponent(sessionId)}/export`,
+    { credentials: "same-origin" },
+  );
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}));
+    throw new Error(body.detail || "Не удалось скачать сессию");
+  }
+  const blob = await response.blob();
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `${sessionName.replace(/[\\/:*?"<>|]/g, "_")}.md`;
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+sessionList.addEventListener("click", async (event) => {
+  const row = event.target.closest(".session-row");
+  if (!row) return;
+
+  const more = event.target.closest(".session-more");
+  if (more) {
+    const menu = row.querySelector(".session-menu");
+    const opening = menu.classList.contains("hidden");
+    closeSessionMenus();
+    menu.classList.toggle("hidden", !opening);
+    more.setAttribute("aria-expanded", String(opening));
     return;
   }
 
-  try {
-    await enterChat();
-  } catch {
-    showLogin();
+  const action = event.target.closest(".session-menu-action");
+  if (action) {
+    const sessionId = row.dataset.sessionId;
+    const sessionName = row.querySelector(".session-item").textContent;
+    const wasActive = row.classList.contains("active");
+    closeSessionMenus();
+
+    try {
+      if (action.dataset.action === "rename") {
+        const name = window.prompt("Новое имя сессии:", sessionName);
+        if (name === null || !name.trim()) return;
+        await post("/api/sessions/rename", { session_id: sessionId, name: name.trim() });
+        historyCache.clear();
+        await loadSessions();
+        if (wasActive) await loadHistory();
+      } else if (action.dataset.action === "delete") {
+        if (!window.confirm(`Удалить сессию «${sessionName}»? Это действие нельзя отменить.`)) return;
+        await post("/api/sessions/delete", { session_id: sessionId });
+        historyCache.clear();
+        await loadSessions();
+        await loadHistory();
+      } else if (action.dataset.action === "download") {
+        await downloadSession(sessionId, sessionName);
+      }
+    } catch (error) {
+      setStatus(error.message);
+    }
+    return;
   }
+
+  if (event.target.closest(".session-item")) {
+    const sessionId = row.dataset.sessionId;
+    updateActiveSession(sessionId);
+    closeSidebar();
+    try {
+      await Promise.all([
+        post("/api/sessions/select", { session_id: sessionId }),
+        loadHistory(sessionId),
+      ]);
+    } catch (error) {
+      setStatus(error.message);
+      await loadSessions();
+    }
+  }
+});
+
+document.addEventListener("click", (event) => {
+  if (!event.target.closest(".session-row")) closeSessionMenus();
+});
+
+$("#new-session").addEventListener("click", createSession);
+$("#topbar-new-session").addEventListener("click", createSession);
+
+// --- Сайдбар --------------------------------------------------------------
+function closeSidebar() {
+  if (!sidebar.classList.contains("open")) return;
+  sidebar.classList.remove("open");
+  sidebarOverlay.classList.add("hidden");
 }
 
-const fileInput = $("#file-input");
-const selectedFile = $("#selected-file");
-const conversation = $(".conversation");
-const dropOverlay = $("#drop-overlay");
+$("#menu-toggle").addEventListener("click", () => {
+  sidebar.classList.add("open");
+  sidebarOverlay.classList.remove("hidden");
+});
+sidebarOverlay.addEventListener("click", closeSidebar);
 
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape") return;
+  closeSidebar();
+  closeSessionMenus();
+});
+
+modelSelect.addEventListener("change", async (event) => {
+  try {
+    const result = await post("/api/model", { model_id: event.target.value });
+    currentModel = result.id;
+    updateReasoningOptions(result.id);
+    await loadHistory();
+    updateWebSearchButton();
+  } catch (error) {
+    setStatus(error.message);
+    await loadHistory();
+    await loadModels(currentModel);
+  }
+});
+
+webSearchButton.addEventListener("click", async () => {
+  webSearchButton.disabled = true;
+  try {
+    const result = await post("/api/web-search", { enabled: !webSearchEnabled });
+    webSearchEnabled = Boolean(result.enabled);
+  } catch (error) {
+    setStatus(error.message);
+  } finally {
+    updateWebSearchButton();
+  }
+});
+
+$("#logout").addEventListener("click", async () => {
+  try {
+    await post("/api/logout");
+  } finally {
+    csrfToken = "";
+    showLogin();
+  }
+});
+
+// --- Вложения -------------------------------------------------------------
 const WEB_MESSAGE_MAX_LENGTH = 8_192;
 // Значения приходят из /api/config (SSOT: chat_bot/attachment_policy.py).
 // Дефолты совпадают с сервером и нужны только до ответа конфига.
@@ -658,11 +899,15 @@ function applyUploadConfig(config) {
   if (config.accept) fileInput.accept = config.accept;
 }
 
-function totalSizeError() {
-  return `Общий размер файлов не должен превышать ${formatMegabytes(WEB_UPLOAD_MAX_BYTES)}.`;
+function filesError(files) {
+  if (files.length > WEB_UPLOAD_MAX_FILES) {
+    return `Можно отправить не более ${WEB_UPLOAD_MAX_FILES} файлов за раз.`;
+  }
+  if (files.reduce((total, file) => total + file.size, 0) > WEB_UPLOAD_MAX_BYTES) {
+    return `Общий размер файлов не должен превышать ${formatMegabytes(WEB_UPLOAD_MAX_BYTES)}.`;
+  }
+  return "";
 }
-
-$("#attach-button").addEventListener("click", () => fileInput.click());
 
 function setSelectedFiles(files) {
   const transfer = new DataTransfer();
@@ -704,6 +949,7 @@ function setSelectedFiles(files) {
   selectedFile.classList.toggle("hidden", !files.length);
 }
 
+$("#attach-button").addEventListener("click", () => fileInput.click());
 fileInput.addEventListener("change", () => {
   setSelectedFiles(Array.from(fileInput.files || []));
 });
@@ -742,348 +988,25 @@ conversation.addEventListener("drop", (event) => {
 
   const droppedFiles = Array.from(event.dataTransfer.files || []);
   const files = [...Array.from(fileInput.files || []), ...droppedFiles];
-  if (files.length > WEB_UPLOAD_MAX_FILES) {
-    $("#status").textContent = `Можно отправить не более ${WEB_UPLOAD_MAX_FILES} файлов за раз.`;
-    return;
-  }
-  if (files.reduce((total, file) => total + file.size, 0) > WEB_UPLOAD_MAX_BYTES) {
-    $("#status").textContent = totalSizeError();
+  const error = filesError(files);
+  if (error) {
+    setStatus(error);
     return;
   }
 
   setSelectedFiles(files);
-  $("#status").textContent = "";
+  setStatus("");
 });
 
-$("#chat-form").addEventListener("submit", async (event) => {
-  event.preventDefault();
-  const text = input.value.trim();
-  let files = Array.from(fileInput.files || []);
-  if ((!text && !files.length) || sendButton.disabled) return;
-
-  let messageText = text;
-  if (text.length > WEB_MESSAGE_MAX_LENGTH) {
-    files.push(new File(
-      [text],
-      "длинное-сообщение.txt",
-      { type: "text/plain;charset=utf-8" },
-    ));
-    messageText = "Выполни запрос, содержащийся в приложенном текстовом файле.";
-  }
-
-  if (files.length > WEB_UPLOAD_MAX_FILES) {
-    $("#status").textContent = `Можно отправить не более ${WEB_UPLOAD_MAX_FILES} файлов за раз.`;
-    return;
-  }
-  if (files.reduce((total, file) => total + file.size, 0) > WEB_UPLOAD_MAX_BYTES) {
-    $("#status").textContent = totalSizeError();
-    return;
-  }
-
-  const attachmentLabel = files.map((file) => `📎 ${file.name}`).join("\n");
-  addMessage(
-    "user",
-    [messageText, attachmentLabel].filter(Boolean).join("\n"),
-    new Date().toISOString(),
-  );
-  messageList.scrollTop = messageList.scrollHeight;
-  input.value = "";
-  resizeComposerInput();
-  sendButton.disabled = true;
-  const reasoningEffort = $("#reasoning-select").value || "low";
-  $("#status").textContent = "Модель готовит ответ…";
-
-  try {
-    let result;
-    if (files.length) {
-      const form = new FormData();
-      for (const file of files) form.append("files", file);
-      form.append("message_text", messageText);
-      form.append("reasoning_effort", reasoningEffort);
-      result = await api("/api/chat/upload", { method: "POST", body: form });
-      setSelectedFiles([]);
-    } else {
-      result = await api("/api/chat", {
-        method: "POST",
-        body: JSON.stringify({ message: messageText, reasoning_effort: reasoningEffort }),
-      });
-    }
-
-    const answerItem = addMessage(
-      "assistant",
-      result.text,
-      new Date().toISOString(),
-    );
-    scrollMessageToTop(answerItem);
-    const history = await api("/api/history");
-    $("#input-tokens").textContent = Number(history.total_input_tokens || 0).toLocaleString("ru-RU");
-    $("#cached-tokens").textContent = Number(history.total_cache_read_tokens || 0).toLocaleString("ru-RU");
-    $("#output-tokens").textContent = Number(history.total_output_tokens || 0).toLocaleString("ru-RU");
-    $("#session-cost").textContent = `${Number(history.total_cost_rub || 0).toFixed(2)} ₽`;
-    const contextTokens = Number(history.last_context_tokens || 0);
-    const contextBudget = Number(history.context_budget || 0);
-    $("#context-usage").textContent =
-      `${contextTokens.toLocaleString("ru-RU")} / ${contextBudget.toLocaleString("ru-RU")}`;
-    await loadBalance();
-
-    for (const source of result.sources || []) {
-      const link = document.createElement("a");
-      link.href = source.url;
-      link.target = "_blank";
-      link.rel = "noopener noreferrer";
-      link.textContent = source.title || source.url;
-      messageList.append(link);
-    }
-  } catch (error) {
-    $("#status").textContent = error.message;
-  } finally {
-    sendButton.disabled = false;
-    if ($("#status").textContent === "Модель готовит ответ…") {
-      $("#status").textContent = "";
-    }
-    input.focus();
-  }
-});
-
-function clearSearchModes() {
-  const conversation = document.querySelector(".conversation");
-  conversation.classList.remove("search-topbar", "search-sidebar");
-  document.querySelector(".mobile-topbar").classList.remove("search-open");
-  document.querySelector(".mobile-topbar-actions").classList.remove("search-open");
-  document.querySelector(".sidebar-top-actions").classList.remove("search-open");
-}
-
-function openSearch(host) {
-  const panel = $("#chat-search");
-  const conversation = document.querySelector(".conversation");
-  clearSearchModes();
-  conversation.classList.add(host);
-  if (host === "search-topbar") {
-    document.querySelector(".mobile-topbar-actions").classList.add("search-open");
-    document.querySelector(".mobile-topbar").classList.add("search-open");
-  } else {
-    document.querySelector(".sidebar-top-actions").classList.add("search-open");
-  }
-  panel.classList.remove("hidden");
-  $("#chat-search-input").focus();
-}
-
-function closeInlineSearch() {
-  clearSearchModes();
-  $("#chat-search").classList.add("hidden");
-}
-
-function closeSidebar() {
-  const sidebar = $("#sessions-sidebar");
-  if (!sidebar.classList.contains("open")) return;
-
-  sidebar.classList.remove("open");
-  document.querySelector(".conversation").classList.remove("search-sidebar");
-  document.querySelector(".sidebar-top-actions").classList.remove("search-open");
-  $("#sidebar-overlay").classList.add("hidden");
-}
-
-$("#mobile-menu-toggle").addEventListener("click", () => {
-  const sidebar = $("#sessions-sidebar");
-  sidebar.classList.add("open");
-  $("#sidebar-overlay").classList.remove("hidden");
-});
-
-$("#mobile-search-toggle").addEventListener("click", () => {
-  const actions = document.querySelector(".mobile-topbar-actions");
-  if (actions.classList.contains("search-open")) return;
-  openSearch("search-topbar");
-});
-
-$("#chat-search-toggle").addEventListener("click", () => {
-  const actions = document.querySelector(".sidebar-top-actions");
-  if (actions.classList.contains("search-open")) return;
-  openSearch("search-sidebar");
-});
-
-$("#chat-search-close").addEventListener("click", closeInlineSearch);
-
-$("#mobile-new-session").addEventListener("click", () => {
-  $("#new-session").click();
-});
-
-$("#sidebar-overlay").addEventListener("click", closeSidebar);
-
-$("#model-select").addEventListener("change", async (event) => {
-  try {
-    const result = await api("/api/model", {
-      method: "POST",
-      body: JSON.stringify({ model_id: event.target.value }),
-    });
-    $("#model-name").textContent = result.id;
-    updateReasoningOptions(result.id);
-    await loadHistory();
-    updateWebSearchButton();
-  } catch (error) {
-    $("#status").textContent = error.message;
-    await loadHistory();
-    await loadModels($("#model-name").textContent);
-  }
-});
-
-$("#web-search-toggle").addEventListener("click", async () => {
-  const button = $("#web-search-toggle");
-  button.disabled = true;
-  try {
-    const result = await api("/api/web-search", {
-      method: "POST",
-      body: JSON.stringify({ enabled: !webSearchEnabled }),
-    });
-    webSearchEnabled = Boolean(result.enabled);
-  } catch (error) {
-    $("#status").textContent = error.message;
-  } finally {
-    updateWebSearchButton();
-  }
-});
-
-$("#session-list").addEventListener("click", async (event) => {
-  const row = event.target.closest(".session-row");
-  if (!row) return;
-
-  const more = event.target.closest(".session-more");
-  if (more) {
-    const menu = row.querySelector(".session-menu");
-    const opening = menu.classList.contains("hidden");
-    document.querySelectorAll(".session-menu").forEach((item) => item.classList.add("hidden"));
-    document.querySelectorAll(".session-more").forEach((item) => item.setAttribute("aria-expanded", "false"));
-    menu.classList.toggle("hidden", !opening);
-    more.setAttribute("aria-expanded", String(opening));
-    return;
-  }
-
-  const action = event.target.closest(".session-menu-action");
-  if (action) {
-    const sessionId = row.dataset.sessionId;
-    const sessionName = row.querySelector(".session-item").textContent;
-    const wasActive = row.classList.contains("active");
-    row.querySelector(".session-menu").classList.add("hidden");
-    row.querySelector(".session-more").setAttribute("aria-expanded", "false");
-
-    try {
-      if (action.dataset.action === "rename") {
-        const name = window.prompt("Новое имя сессии:", sessionName);
-        if (name === null || !name.trim()) return;
-        await api("/api/sessions/rename", {
-          method: "POST",
-          body: JSON.stringify({ session_id: sessionId, name: name.trim() }),
-        });
-        await loadSessions();
-        invalidateHistory(sessionId);
-        if (wasActive) await loadHistory();
-      } else if (action.dataset.action === "delete") {
-        if (!window.confirm(`Удалить сессию «${sessionName}»? Это действие нельзя отменить.`)) return;
-        await api("/api/sessions/delete", {
-          method: "POST",
-          body: JSON.stringify({ session_id: sessionId }),
-        });
-        await loadSessions();
-        invalidateHistory(sessionId);
-        await loadHistory();
-      } else if (action.dataset.action === "download") {
-        const response = await fetch(
-          `/api/sessions/${encodeURIComponent(sessionId)}/export`,
-          { credentials: "same-origin" },
-        );
-        if (!response.ok) {
-          const body = await response.json().catch(() => ({}));
-          throw new Error(body.detail || "Не удалось скачать сессию");
-        }
-        const blob = await response.blob();
-        const url = URL.createObjectURL(blob);
-        const link = document.createElement("a");
-        link.href = url;
-        link.download = `${sessionName.replace(/[\\/:*?"<>|]/g, "_")}.md`;
-        link.click();
-        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-      }
-    } catch (error) {
-      $("#status").textContent = error.message;
-    }
-    return;
-  }
-
-  if (event.target.closest(".session-item")) {
-    const sessionId = row.dataset.sessionId;
-    updateActiveSession(sessionId);
-    closeSidebar();
-    try {
-      await Promise.all([
-        api("/api/sessions/select", {
-          method: "POST",
-          body: JSON.stringify({ session_id: sessionId }),
-        }),
-        loadHistory(sessionId),
-      ]);
-    } catch (error) {
-      $("#status").textContent = error.message;
-      await loadSessions();
-    }
-  }
-});
-
-document.addEventListener("click", (event) => {
-  if (event.target.closest(".session-row")) return;
-  document.querySelectorAll(".session-menu").forEach((menu) => menu.classList.add("hidden"));
-  document.querySelectorAll(".session-more").forEach((button) => button.setAttribute("aria-expanded", "false"));
-});
-
-document.addEventListener("keydown", (event) => {
-  if (event.key !== "Escape") return;
-  closeSidebar();
-  document.querySelectorAll(".session-menu").forEach((menu) => menu.classList.add("hidden"));
-  document.querySelectorAll(".session-more").forEach((button) => button.setAttribute("aria-expanded", "false"));
-});
-
-$("#chat-search-close").addEventListener("click", () => {
-  $("#chat-search-input").value = "";
-  applyChatSearch();
-});
-
-$("#chat-search-input").addEventListener("input", applyChatSearch);
-$("#chat-search-prev").addEventListener("click", () => moveChatSearch(-1));
-$("#chat-search-next").addEventListener("click", () => moveChatSearch(1));
-$("#chat-search-input").addEventListener("keydown", (event) => {
-  if (event.key === "Enter") {
-    event.preventDefault();
-    moveChatSearch(event.shiftKey ? -1 : 1);
-  } else if (event.key === "Escape") {
-    $("#chat-search-close").click();
-  }
-});
-
-$("#new-session").addEventListener("click", async () => {
-  try {
-    await api("/api/sessions", {
-      method: "POST",
-      body: JSON.stringify({}),
-    });
-    await loadSessions();
-    await loadHistory();
-  } catch (error) {
-    $("#status").textContent = error.message;
-  }
-});
-
-$("#logout").addEventListener("click", async () => {
-  try {
-    await api("/api/logout", { method: "POST", body: "{}" });
-  } finally {
-    csrfToken = "";
-    showLogin();
-  }
-});
-
+// --- Поле ввода и отправка ------------------------------------------------
+// Границы высоты берём из CSS (min-height / max-height у textarea).
 function resizeComposerInput() {
-  const maxHeight = 240;
+  const style = getComputedStyle(input);
+  const minHeight = parseFloat(style.minHeight) || 54;
+  const maxHeight = parseFloat(style.maxHeight) || 240;
   input.style.height = "0px";
   const contentHeight = input.scrollHeight;
-  input.style.height = `${Math.max(54, Math.min(contentHeight, maxHeight))}px`;
+  input.style.height = `${Math.max(minHeight, Math.min(contentHeight, maxHeight))}px`;
   input.style.overflowY = contentHeight > maxHeight ? "auto" : "hidden";
 }
 
@@ -1099,5 +1022,131 @@ input.addEventListener("keydown", (event) => {
   event.preventDefault();
   $("#chat-form").requestSubmit();
 });
+
+const PENDING_STATUS = "Модель готовит ответ…";
+
+$("#chat-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const text = input.value.trim();
+  const files = Array.from(fileInput.files || []);
+  if ((!text && !files.length) || sendButton.disabled) return;
+
+  let messageText = text;
+  if (text.length > WEB_MESSAGE_MAX_LENGTH) {
+    files.push(new File(
+      [text],
+      "длинное-сообщение.txt",
+      { type: "text/plain;charset=utf-8" },
+    ));
+    messageText = "Выполни запрос, содержащийся в приложенном текстовом файле.";
+  }
+
+  const error = filesError(files);
+  if (error) {
+    setStatus(error);
+    return;
+  }
+
+  const attachmentLabel = files.map((file) => `📎 ${file.name}`).join("\n");
+  const userItem = addMessage(
+    "user",
+    [messageText, attachmentLabel].filter(Boolean).join("\n"),
+    new Date().toISOString(),
+  );
+  messageList.scrollTop = messageList.scrollHeight;
+  input.value = "";
+  resizeComposerInput();
+  sendButton.disabled = true;
+  const reasoningEffort = reasoningSelect.value || "low";
+  setStatus(PENDING_STATUS);
+
+  let delivered = false;
+  try {
+    let result;
+    if (files.length) {
+      const form = new FormData();
+      for (const file of files) form.append("files", file);
+      form.append("message_text", messageText);
+      form.append("reasoning_effort", reasoningEffort);
+      result = await api("/api/chat/upload", { method: "POST", body: form });
+      setSelectedFiles([]);
+    } else {
+      result = await post("/api/chat", { message: messageText, reasoning_effort: reasoningEffort });
+    }
+
+    delivered = true;
+    const answerItem = addMessage("assistant", result.text, new Date().toISOString());
+    appendSources(answerItem, result.sources);
+    scrollMessageToTop(answerItem);
+
+    renderStats(await api("/api/history"));
+    await loadBalance();
+  } catch (error) {
+    if (!delivered) {
+      // Сообщение не ушло: убираем пузырь и возвращаем текст в поле.
+      userItem.remove();
+      input.value = text;
+      resizeComposerInput();
+    }
+    setStatus(error.message);
+  } finally {
+    // История сессии изменилась: кэш переключения между чатами устарел.
+    historyCache.clear();
+    sendButton.disabled = false;
+    if (statusEl.textContent === PENDING_STATUS) setStatus("");
+    input.focus();
+  }
+});
+
+// --- Запуск ---------------------------------------------------------------
+async function enterChat() {
+  await api("/api/me");
+  signedIn = true;
+  const csrfCookie = document.cookie
+    .split("; ")
+    .find((part) => part.startsWith("chat_web_csrf="));
+  csrfToken = csrfCookie ? csrfCookie.slice("chat_web_csrf=".length) : "";
+
+  loginView.classList.add("hidden");
+  chatView.classList.remove("hidden");
+  await Promise.all([loadSessions(), loadHistory()]);
+  await Promise.all([loadModels(currentModel), loadBalance()]);
+  input.focus();
+}
+
+window.onTelegramAuth = async (user) => {
+  try {
+    loginError.classList.add("hidden");
+    await post("/api/auth/telegram", { data: user });
+    await enterChat();
+  } catch (error) {
+    showLogin(error.message);
+  }
+};
+
+async function init() {
+  try {
+    const config = await api("/api/config");
+    applyUploadConfig(config);
+    const script = document.createElement("script");
+    script.src = "https://telegram.org/js/telegram-widget.js?22";
+    script.async = true;
+    script.dataset.telegramLogin = config.bot_username;
+    script.dataset.size = "large";
+    script.dataset.radius = "12";
+    script.dataset.requestAccess = "write";
+    script.dataset.onauth = "onTelegramAuth(user)";
+    $("#telegram-login").append(script);
+  } catch (error) {
+    showLogin(error.message);
+    return;
+  }
+
+  try {
+    await enterChat();
+  } catch {
+    showLogin();
+  }
+}
 
 init();

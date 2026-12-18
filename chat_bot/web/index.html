@@ -13,7 +13,7 @@
   <link rel="icon" type="image/svg+xml" href="/icons/brand-star.svg">
   <link rel="apple-touch-icon" href="/icons/apple-touch-icon-180.png">
   <link rel="stylesheet" href="/vendor/prism-vsc-dark-plus.min.css">
-  <link rel="stylesheet" href="/style.css?v=push-menu-v1">
+  <link rel="stylesheet" href="/style.css?v=opt-v3">
 </head>
 <body>
   <main class="app">
@@ -40,54 +40,45 @@
                 <b id="routerai-balance">—</b>
               </div>
             </div>
-            <div class="sidebar-top-actions">
-              <button id="chat-search-toggle" class="sidebar-search-button" type="button"
-                aria-label="Поиск по чату" title="Поиск по чату">
-                <span class="search-icon" aria-hidden="true"></span><span class="sidebar-search-label">Поиск</span>
-              </button>
-            </div>
           </div>
           <button id="new-session" class="new-chat-button" type="button">
-            <span aria-hidden="true">＋</span><span class="new-chat-label">Новый чат</span>
+            <span class="new-chat-icon" aria-hidden="true">＋</span><span>Новый чат</span>
           </button>
-          <div id="session-list" class="session-list" role="listbox"
-            aria-label="Список чатов"></div>
+          <nav id="session-list" class="session-list" aria-label="Список чатов"></nav>
 
           <div class="sidebar-footer">
-            <label class="model-picker sidebar-model-picker">
-              <span id="model-name" class="hidden"></span>
+            <div class="model-picker">
               <select id="model-select" aria-label="Выбрать модель"></select>
-            </label>
-            <button id="logout" class="quiet-button hidden" type="button">Выйти</button>
+            </div>
+            <button id="logout" class="quiet-button" type="button">Выйти</button>
           </div>
         </aside>
         <section class="conversation">
           <div class="chat-heading">
-            <div class="mobile-topbar">
-              <a class="mobile-brand" href="/" aria-label="Чат без забот">
+            <div class="topbar">
+              <a class="topbar-brand" href="/" aria-label="Чат без забот">
                 <img src="/icons/brand-star.svg" alt="">
               </a>
-              <div class="mobile-topbar-actions">
-                <button id="mobile-menu-toggle" class="mobile-action" type="button"
+              <div class="topbar-actions">
+                <button id="menu-toggle" class="icon-button" type="button"
                   aria-label="Открыть меню сессий">☰</button>
-                <button id="mobile-new-session" class="mobile-action" type="button"
+                <button id="topbar-new-session" class="icon-button" type="button"
                   aria-label="Новый чат">＋</button>
-                <button id="mobile-search-toggle" class="mobile-action" type="button"
+                <button id="search-toggle" class="icon-button" type="button"
                   aria-label="Поиск по чату">⌕</button>
                 <div id="chat-search" class="chat-search hidden">
                   <input id="chat-search-input" type="search" placeholder="Найти в этом чате…"
                     aria-label="Поиск по активной сессии">
                   <span id="chat-search-count" class="chat-search-count" aria-live="polite">0 / 0</span>
-                  <button id="chat-search-prev" class="search-nav-button" type="button"
+                  <button id="chat-search-prev" class="icon-button" type="button"
                     aria-label="Предыдущее совпадение">↑</button>
-                  <button id="chat-search-next" class="search-nav-button" type="button"
+                  <button id="chat-search-next" class="icon-button" type="button"
                     aria-label="Следующее совпадение">↓</button>
-                  <button id="chat-search-close" class="search-nav-button" type="button"
+                  <button id="chat-search-close" class="icon-button" type="button"
                     aria-label="Закрыть поиск">×</button>
                 </div>
               </div>
               <div class="conversation-title">
-                <div class="eyebrow">ВАША СЕССИЯ</div>
                 <h1 id="session-name">Основная</h1>
               </div>
             </div>
@@ -121,7 +112,7 @@
             </div>
           </form>
           <div id="selected-file" class="selected-file hidden"></div>
-          <div class="composer-note session-stats" aria-label="Статистика сессии">
+          <div class="session-stats" aria-label="Статистика сессии">
             <span class="stats-caption">За сессию</span>
             <span>Вход <b id="input-tokens">0</b></span>
             <span>Кэш <b id="cached-tokens">0</b></span>
@@ -135,11 +126,10 @@
           </div>
         </section>
         <div id="sidebar-overlay" class="sidebar-overlay hidden" aria-hidden="true"></div>
-
       </div>
     </section>
   </main>
   <script src="/vendor/prism.min.js" data-manual defer></script>
-  <script src="/app.js?v=attachment-remove-v1" defer></script>
+  <script src="/app.js?v=opt-v3" defer></script>
 </body>
 </html>
