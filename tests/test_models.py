@@ -4,6 +4,7 @@ from chat_bot.models import (
     TIERS,
     canonical_model_id,
     get_model,
+    reasoning_levels_for,
 )
 
 
@@ -29,7 +30,43 @@ def test_legacy_model_ids_resolve_to_current_models():
 def test_reasoning_capabilities_match_registry():
     for _model_id, model in MODELS.items():
         assert model.capabilities.reasoning
-        assert model.capabilities.reasoning_levels[0] == "low"
+        assert "low" in model.capabilities.reasoning_levels
+        assert model.capabilities.reasoning_levels[0] in ("none", "low")
+
+
+# Результат пробы RouterAI 2026-12-18 (scripts/probe_reasoning.py): флаг
+# reasoning_effort подтверждён поведением, а не метаданными провайдера.
+_GRADING_BY_PROBE = {
+    "deepseek/deepseek-v4.1-flash-1017": True,
+    "openai/gpt-6-luna": True,
+    "openai/gpt-6.2-sol": True,
+    "anthropic/claude-fable-5.2": True,
+    "anthropic/claude-haiku-5.5": True,
+    "anthropic/claude-sonnet-5.5": True,
+    "anthropic/claude-opus-5.5": True,
+    "google/gemini-4-hydrogen": False,
+    "google/gemini-4-neon": False,
+}
+
+
+def test_reasoning_grading_matches_probe():
+    assert set(_GRADING_BY_PROBE) == set(MODELS)
+    for model_id, expected in _GRADING_BY_PROBE.items():
+        assert MODELS[model_id].capabilities.reasoning_grading is expected, model_id
+
+
+def test_none_level_only_where_probe_confirmed_it():
+    with_none = {
+        mid for mid, m in MODELS.items() if "none" in m.capabilities.reasoning_levels
+    }
+    assert with_none == {"deepseek/deepseek-v4.1-flash-1017", "openai/gpt-6-luna"}
+
+
+def test_reasoning_levels_for_hides_levels_without_grading():
+    assert reasoning_levels_for("google/gemini-4-neon") == ()
+    assert reasoning_levels_for("unknown/model") == ()
+    assert "max" in reasoning_levels_for("anthropic/claude-sonnet-5.5")
+    assert reasoning_levels_for("openai/gpt-6-luna")[0] == "none"
 
 
 def test_deepseek_flash_no_file_no_web():

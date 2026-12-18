@@ -14,21 +14,26 @@ def _flat_rows(kb):
     return [[btn.text for btn in row] for row in kb.inline_keyboard]
 
 
-def test_main_menu_has_reasoning_for_graded_model():
-    """Кнопка Reasoning — только там, где провайдер реально применяет уровень.
+def test_main_menu_has_reasoning_for_graded_models():
+    """Кнопка Reasoning — только там, где уровень реально применяется.
 
-    2026-11-21 (endpoints): у Claude Haiku/Sonnet/Opus и GPT-6* градации
-    reasoning_effort нет (0/N endpoint'ов), есть только у DeepSeek.
+    Проба 2026-12-18: применяется у DeepSeek, GPT-6*, Claude; у Gemini нет.
     """
-    m = get_model("deepseek/deepseek-v4.1-flash-1017")
-    assert m is not None
-    rows = _flat_rows(main_menu_keyboard(m))
-    assert any("Reasoning" in t for row in rows for t in row)
+    for model_id in (
+        "deepseek/deepseek-v4.1-flash-1017",
+        "openai/gpt-6-luna",
+        "anthropic/claude-haiku-5.5",
+        "anthropic/claude-sonnet-5.5",
+    ):
+        m = get_model(model_id)
+        assert m is not None
+        rows = _flat_rows(main_menu_keyboard(m))
+        assert any("Reasoning" in t for row in rows for t in row), model_id
 
 
-def test_main_menu_no_reasoning_but_verbosity_for_claude():
-    """У Claude нет градации reasoning, а verbosity есть — кнопки независимы."""
-    m = get_model("anthropic/claude-haiku-5.5")
+def test_main_menu_no_reasoning_but_verbosity_for_gemini():
+    """У Gemini рассуждение есть, а градация не применяется — кнопки независимы."""
+    m = get_model("google/gemini-4-hydrogen")
     assert m is not None
     assert m.capabilities.reasoning is True
     assert m.capabilities.reasoning_grading is False

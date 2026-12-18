@@ -652,3 +652,68 @@ def test_web_uploads_multiple_files_in_one_chat_turn(monkeypatch) -> None:
     assert response.status_code == 200
     assert response.json()["text"] == "готово"
     assert calls == 1
+
+
+class RecordingFakeLLM(FakeLLM):
+    def __init__(self, text: str = "готово") -> None:
+        super().__init__(text)
+        self.calls: list[dict[str, Any]] = []
+
+    async def complete(self, **kwargs: Any) -> Completion:
+        self.calls.append(kwargs)
+        return Completion(text=self.text)
+
+
+def _post_chat(client: TestClient, **payload: Any):
+    csrf = client.cookies.get(CSRF_COOKIE)
+    assert csrf
+    return client.post(
+        "/api/chat",
+        json={"message": "привет", **payload},
+        headers={"Origin": EXPECTED_ORIGIN, "X-CSRF-Token": csrf},
+    )
+
+
+def test_model_list_reasoning_levels_follow_probe() -> None:
+    """Уровни в вебе берутся из реестра (проба 2026-12-18), без отдельного словаря."""
+    client = _client()
+    _login(client)
+
+    models = {m["id"]: m for m in client.get("/api/models").json()["models"]}
+
+    assert models["google/gemini-4-neon"]["reasoning_levels"] == []
+    assert "max" in models["anthropic/claude-sonnet-5.5"]["reasoning_levels"]
+    assert models["openai/gpt-6-luna"]["reasoning_levels"][0] == "none"
+    assert "none" not in models["openai/gpt-6.2-sol"]["reasoning_levels"]
+
+
+def test_chat_passes_selected_reasoning_level_for_graded_model() -> None:
+    llm = RecordingFakeLLM()
+    client = _client(llm=llm)
+    _login(client)
+
+    response = _post_chat(client, reasoning_effort="max")
+
+    assert response.status_code == 200
+    assert llm.calls[-1]["reasoning_effort"] == "max"
+
+
+def test_chat_rejects_level_not_supported_by_graded_model() -> None:
+    client = _client()
+    _login(client)
+
+    response = _post_chat(client, reasoning_effort="none")  # у Sonnet none нет
+
+    assert response.status_code == 422
+
+
+def test_chat_ignores_client_level_for_model_without_grading() -> None:
+    """Gemini: селектор выключен, клиент шлёт значение по умолчанию — не 422."""
+    llm = RecordingFakeLLM()
+    client = _client(llm=llm, model="google/gemini-4-neon")
+    _login(client)
+
+    response = _post_chat(client, reasoning_effort="max")
+
+    assert response.status_code == 200
+    assert llm.calls[-1]["reasoning_effort"] != "max"

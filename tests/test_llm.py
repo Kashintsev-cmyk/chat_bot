@@ -35,10 +35,9 @@ def test_kwargs_claude_no_sampling():
     )
     assert "temperature" not in kw
     assert "top_p" not in kw
-    # 2026-11-21 (endpoints): у Haiku reasoning_effort поддерживают 0/5
-    # endpoint'ов, поэтому параметр не отправляется вовсе — агрегат /models
-    # обещал его ошибочно, и он молча игнорировался провайдером.
-    assert "reasoning_effort" not in kw
+    # Проба 2026-12-18: у Haiku уровень применяется (растёт текст рассуждения),
+    # поэтому параметр уходит, хотя endpoints показывали 0/5.
+    assert kw["reasoning_effort"] == "medium"
     assert kw["max_tokens"] == 4096
 
 
@@ -49,12 +48,22 @@ def test_kwargs_reasoning_effort_gated_by_capability():
     kw = build_request_kwargs(m, [{"role": "user", "content": "hi"}], 4096, "medium")
     assert kw["reasoning_effort"] == "medium"
 
-    haiku = _model("anthropic/claude-haiku-5.5")
-    assert haiku.capabilities.reasoning is True  # reasoning есть
-    assert haiku.capabilities.reasoning_effort is False  # а градации нет
+    gemini = _model("google/gemini-4-hydrogen")
+    assert gemini.capabilities.reasoning is True  # reasoning есть
+    assert gemini.capabilities.reasoning_effort is False  # а градация не применяется
     kw = build_request_kwargs(
-        haiku, [{"role": "user", "content": "hi"}], 4096, "medium"
+        gemini, [{"role": "user", "content": "hi"}], 4096, "medium"
     )
+    assert "reasoning_effort" not in kw
+
+
+def test_kwargs_none_level_only_for_models_that_accept_it():
+    luna = _model("openai/gpt-6-luna")
+    kw = build_request_kwargs(luna, [{"role": "user", "content": "hi"}], 4096, "none")
+    assert kw["reasoning_effort"] == "none"
+
+    sol = _model("openai/gpt-6.2-sol")  # провайдер отклоняет none (проба)
+    kw = build_request_kwargs(sol, [{"role": "user", "content": "hi"}], 4096, "none")
     assert "reasoning_effort" not in kw
 
 

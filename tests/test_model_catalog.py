@@ -201,8 +201,8 @@ def test_endpoint_list_reads_nested_data() -> None:
 def test_merge_endpoints_capabilities_use_intersection() -> None:
     """Балансировщик уводит на любой endpoint → поддержка = ПЕРЕСЕЧЕНИЕ.
 
-    Реальный случай (2026-11-21): агрегат /models обещает reasoning_effort
-    у всех 8 моделей, а у Claude/GPT его нет ни на одном endpoint.
+    Это относится к tools и verbosity. reasoning_effort в пересечение НЕ входит:
+    проба 2026-12-18 показала, что метаданные endpoints врут в обе стороны.
     """
     cat = mc.ModelCatalog()
     info = MODELS["anthropic/claude-haiku-5.5"]
@@ -212,7 +212,7 @@ def test_merge_endpoints_capabilities_use_intersection() -> None:
     )
     merged = cat._merge_endpoints(info, payload)
     assert merged.capabilities.tools is True
-    assert merged.capabilities.reasoning_effort is False, "пересечение: 1 из 2"
+    assert merged.capabilities.reasoning_effort is True, "флаг из реестра, не endpoints"
     assert merged.capabilities.verbosity is True
 
 
@@ -236,6 +236,17 @@ def test_merge_endpoints_keeps_reasoning_levels() -> None:
         info, _endpoint_payload({"supported_parameters": ["tools"]})
     )
     assert merged.capabilities.reasoning is True
+    assert merged.capabilities.reasoning_effort is True
+    assert merged.capabilities.reasoning_grading is True
+
+
+def test_merge_endpoints_does_not_enable_reasoning_effort_from_endpoints() -> None:
+    """Endpoints заявляют параметр у Gemini, но он не применяется (проба)."""
+    cat = mc.ModelCatalog()
+    info = MODELS["google/gemini-4-neon"]
+    merged = cat._merge_endpoints(
+        info, _endpoint_payload({"supported_parameters": ["reasoning_effort"]})
+    )
     assert merged.capabilities.reasoning_effort is False
     assert merged.capabilities.reasoning_grading is False
 
@@ -274,11 +285,12 @@ def test_cache_roundtrip_preserves_new_capability_fields(tmp_path) -> None:
     fresh._cache_ttl_hours = 24
     assert fresh.load_from_cache() is True
 
-    haiku = fresh.get("anthropic/claude-haiku-5.5")
+    gemini = fresh.get("google/gemini-4-neon")
     deepseek = fresh.get("deepseek/deepseek-v4.1-flash-1017")
-    assert haiku is not None and deepseek is not None
-    assert haiku.capabilities.reasoning_effort is False
+    assert gemini is not None and deepseek is not None
+    assert gemini.capabilities.reasoning_effort is False
     assert deepseek.capabilities.reasoning_effort is True
+    assert deepseek.capabilities.reasoning_levels[0] == "none"
 
 
 def test_parse_one_keeps_verbosity_levels_from_registry() -> None:
@@ -317,3 +329,40 @@ def test_merge_endpoints_drops_verbosity_when_no_provider_supports_it() -> None:
     )
     assert merged.capabilities.verbosity_levels == ()
     assert merged.capabilities.verbosity is False
+
+
+def test_cache_from_previous_version_is_ignored(tmp_path) -> None:
+    """Кэш со старыми reasoning-флагами (из endpoints) не должен подхватываться."""
+    import json
+
+    cat = mc.ModelCatalog()
+    cat._cache_dir = tmp_path / "chat_bot"
+    cat._cache_ttl_hours = 24
+    cat.load_from_fallback()
+    cat._write_cache()
+    payload = json.loads(cat.cache_path.read_text(encoding="utf-8"))
+    payload["_version"] = 3
+    cat.cache_path.write_text(json.dumps(payload), encoding="utf-8")
+
+    fresh = mc.ModelCatalog()
+    fresh._cache_dir = cat._cache_dir
+    fresh._cache_ttl_hours = 24
+    assert fresh.load_from_cache() is False
+
+
+def test_parse_one_keeps_registry_levels_even_if_api_hides_reasoning_effort() -> None:
+    """Luna: /models не заявляет reasoning_effort, но уровни и `none` — из реестра."""
+    cat = mc.ModelCatalog()
+    info = cat._parse_one(
+        {
+            "id": "openai/gpt-6-luna",
+            "architecture": {"input_modalities": ["text"]},
+            "supported_parameters": ["tools", "reasoning"],
+            "pricing": {"prompt": "0.000001"},
+        }
+    )
+    assert (
+        info.capabilities.reasoning_levels
+        == MODELS["openai/gpt-6-luna"].capabilities.reasoning_levels
+    )
+    assert info.capabilities.reasoning_effort is True

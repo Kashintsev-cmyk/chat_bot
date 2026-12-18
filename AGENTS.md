@@ -119,8 +119,11 @@ Bootstrap нового проекта: `agent-coder scaffold --project <name>`.
   теги и переоткрывает их в следующем. Без этого один разорванный `<b>` на
   границе давал «can't parse entities», и Telegram отклонял кусок целиком.
 - Capabilities: `reasoning` (модель рассуждает) и `reasoning_grading`
-  (=`reasoning_effort` & `reasoning_levels`: провайдер реально принимает уровень)
+  (=`reasoning_effort` & `reasoning_levels`: уровень реально применяется)
   — разные вещи. UI-кнопка `/reasoning` и отправка параметра гейтятся вторым.
+  Флаг `reasoning_effort` задан в `models.py` по пробе (`scripts/probe_reasoning.py`),
+  а НЕ берётся из `/models` и endpoints: они врут в обе стороны. Единственный
+  источник уровней для веба и Telegram — `models.reasoning_levels_for()`.
 - Web search: `plugins` уходит ТОЛЬКО через `extra_body` (в top-level kwargs SDK
   падает с `TypeError: unexpected keyword argument 'plugins'`); гейт по
   `caps.web_search`; движок `exa` по умолчанию — `native` в ~16 раз дороже.

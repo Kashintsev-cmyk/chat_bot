@@ -43,7 +43,7 @@ from chat_bot.documents import (
 )
 from chat_bot.export import render_session_markdown, session_filename
 from chat_bot.images import sniff_mime
-from chat_bot.models import REASONING_EFFORT_LEVELS_BY_MODEL, get_model
+from chat_bot.models import get_model, reasoning_levels_for
 from chat_bot.pricing import compression_budget
 from chat_bot.state import DELETE_LAST, DELETE_NOT_FOUND
 from chat_bot.tasks import spawn
@@ -280,9 +280,7 @@ def create_web_app(settings: Settings, bot_app: BotApp) -> FastAPI:
                         "compression_budget": compression_budget(model.id),
                         "vision": model.capabilities.vision,
                         "web_search": model.capabilities.web_search,
-                        "reasoning_levels": list(
-                            REASONING_EFFORT_LEVELS_BY_MODEL.get(model.id, ())
-                        ),
+                        "reasoning_levels": list(reasoning_levels_for(model.id)),
                     }
                 )
         return {"models": models}
@@ -532,8 +530,10 @@ def create_web_app(settings: Settings, bot_app: BotApp) -> FastAPI:
 
         await bot_app.store.ensure_loaded(user_id)
         session = bot_app.store.get(user_id)
-        levels = REASONING_EFFORT_LEVELS_BY_MODEL.get(session.settings.model, ())
-        if payload.reasoning_effort not in levels:
+        levels = reasoning_levels_for(session.settings.model)
+        # У модели без градации селектор в вебе выключен, а клиент всё равно
+        # присылает значение по умолчанию: игнорируем его, не отвечаем 422.
+        if levels and payload.reasoning_effort not in levels:
             raise HTTPException(
                 status_code=422, detail="Уровень reasoning недоступен для этой модели."
             )
@@ -544,8 +544,7 @@ def create_web_app(settings: Settings, bot_app: BotApp) -> FastAPI:
             payload.message,
             history_before=len(session.history),
             return_completion=True,
-            reasoning_effort=payload.reasoning_effort,
-            reasoning_effort_override=True,
+            reasoning_effort=payload.reasoning_effort if levels else None,
         )
         if completion is None:
             detail = (
@@ -588,8 +587,8 @@ def create_web_app(settings: Settings, bot_app: BotApp) -> FastAPI:
         await bot_app.store.ensure_loaded(user_id)
         session = bot_app.store.get(user_id)
         model = get_model(session.settings.model)
-        levels = REASONING_EFFORT_LEVELS_BY_MODEL.get(session.settings.model, ())
-        if reasoning_effort not in levels:
+        levels = reasoning_levels_for(session.settings.model)
+        if levels and reasoning_effort not in levels:
             raise HTTPException(
                 status_code=422, detail="Уровень reasoning недоступен для этой модели."
             )
@@ -680,8 +679,7 @@ def create_web_app(settings: Settings, bot_app: BotApp) -> FastAPI:
                     file_parts=file_parts or None,
                     history_before=len(session.history),
                     return_completion=True,
-                    reasoning_effort=reasoning_effort,
-                    reasoning_effort_override=True,
+                    reasoning_effort=reasoning_effort if levels else None,
                 )
         except Exception as exc:
             if isinstance(exc, HTTPException):

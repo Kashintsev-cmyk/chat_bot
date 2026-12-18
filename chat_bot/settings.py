@@ -55,7 +55,10 @@ class UserSettings:
         if not caps.reasoning or not caps.reasoning_effort:
             self.reasoning_effort = ""
         elif self.reasoning_effort not in caps.reasoning_levels:
-            self.reasoning_effort = caps.reasoning_levels[0]
+            # Не levels[0]: у моделей с `none` это отключило бы рассуждение.
+            self.reasoning_effort = (
+                "low" if "low" in caps.reasoning_levels else caps.reasoning_levels[0]
+            )
 
         if not caps.web_search:
             self.web_search = False

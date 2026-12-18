@@ -13,10 +13,11 @@ capability-реестр — `chat_bot/models.py`).
 - `/settings` — меню настроек (кнопками):
   - модель — из capability-реестра, по tier'ам (fast / balanced / premium);
   - reasoning effort — уровень рассуждений (`low`, `medium`, `high`, `xhigh`, `max`;
-    доступные уровни зависят от модели). Кнопка показывается только там, где
-    провайдер реально принимает параметр (`endpoints.supported_parameters`):
-    у Claude 5.5 и GPT-6* reasoning есть, а градации усилий нет (0/N endpoint'ов),
-    и уровень молча игнорировался бы;
+    у DeepSeek Flash и GPT-6 Luna ещё `none` — отключить рассуждение). Кнопка
+    показывается только там, где уровень реально применяется — это проверено
+    пробой RouterAI 2026-12-18 (`scripts/probe_reasoning.py`), а не метаданными
+    провайдера: применяется у DeepSeek, GPT-6*, Claude 5.5 и Fable; у Gemini 4
+    рассуждение включено всегда, и уровни ничего не меняют;
   - verbosity — длина ответа (`low`, `medium`, `high`, `xhigh`, `max`;
     доступные уровни зависят от модели);
   - `max_tokens` — лимит токенов ответа, зажимается под лимит модели;

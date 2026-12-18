@@ -16,9 +16,19 @@ def test_clamp_invalid_reasoning_resets_to_first_level():
     assert s.reasoning_effort == "low"
 
 
+def test_clamp_keeps_reasoning_on_for_models_with_none():
+    """Невалидный уровень у Luna становится low, а не none (none отключил бы думание)."""
+    m = get_model("openai/gpt-6-luna")
+    assert m is not None
+    assert m.capabilities.reasoning_levels[0] == "none"
+    s = _settings(m.id, reasoning_effort="")
+    s.clamp_to_model(m)
+    assert s.reasoning_effort == "low"
+
+
 def test_clamp_reasoning_cleared_when_no_grading():
-    """У Claude 5.5 reasoning есть, а градации усилий нет — уровень сбрасывается."""
-    m = get_model("anthropic/claude-sonnet-5.5")
+    """У Gemini reasoning есть, а градация не применяется — уровень сбрасывается."""
+    m = get_model("google/gemini-4-neon")
     assert m is not None
     assert m.capabilities.reasoning is True
     assert m.capabilities.reasoning_effort is False

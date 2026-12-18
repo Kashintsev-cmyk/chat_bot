@@ -30,7 +30,7 @@ logger = logging.getLogger(__name__)
 
 # Версию бампаем при несовместимом изменении полей ModelInfo,
 # чтобы старый кэш не подсовывал дефолты вместо новых полей.
-_CACHE_VERSION = 3
+_CACHE_VERSION = 4  # 4: reasoning-флаги из реестра, а не из endpoints
 # Пороги tier по pricing.prompt (₽ за 1M токенов).
 _TIER_FAST_MAX = 15.0
 _TIER_BALANCED_MAX = 200.0
@@ -306,7 +306,11 @@ class ModelCatalog:
         caps = replace(
             info.capabilities,
             tools="tools" in universal,
-            reasoning_effort="reasoning_effort" in universal,
+            # reasoning_effort НЕ берём из endpoints: проба 2026-12-18 показала
+            # расхождение в обе стороны (у Claude и Luna 0/N, а параметр
+            # работает; у Gemini заявлен, а не применяется). Источник правды —
+            # реестр models.py, проверенный пробой.
+            reasoning_effort=info.capabilities.reasoning_effort,
             # Поле называется verbosity_levels (verbosity — свойство-геттер).
             # Если параметр не принимает НИ один провайдер, уровней нет —
             # кнопка Verbosity не показывается.
@@ -462,14 +466,13 @@ class ModelCatalog:
         file_input = "file" in input_modalities
         tools = "tools" in params
         reasoning = "reasoning" in params or "include_reasoning" in params
-        reasoning_effort = "reasoning_effort" in params
         web_search = "web_search" in pricing or "web_search_options" in params
         context_window = int(raw.get("context_length") or 0)
 
         fb = MODELS.get(mid)
         levels = (
             fb.capabilities.reasoning_levels
-            if (fb and reasoning_effort)
+            if fb
             else (() if not reasoning else ("low", "medium", "high", "xhigh", "max"))
         )
         return ModelInfo(

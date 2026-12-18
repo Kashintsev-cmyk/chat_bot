@@ -5,10 +5,19 @@
 таблицу здесь; см. docs/PLAN.md §Известные ограничения.
 
 Известные особенности (probe):
-- Claude 5.5: RouterAI принимает все 5 уровней reasoning_effort, но
-  reasoning_tokens в usage не репортит (всегда 0), а cost не монотонен по
-  effort на сложных задачах (Opus: low=0.398, xhigh=0.328). reasoning_effort
-  работает (ping: 0.05→0.22), но cost — НЕ индикатор глубины.
+- reasoning_effort: проба 2026-12-18 (scripts/probe_reasoning.py, уровни
+  none/low/high/max/bogus, у Claude по 3 повтора) — флаги ниже подтверждены
+  ею, а НЕ метаданными RouterAI (/models и endpoints ошибаются в обе стороны):
+  * применяется: DeepSeek Flash, GPT-6 Luna, GPT-6.2 Sol, Claude Fable
+    (токены рассуждения растут с уровнем), Claude Haiku/Sonnet/Opus
+    (reasoning_tokens не репортятся, но длина текста рассуждения растёт;
+    у Sonnet заметен только уровень max, у Haiku и Opus low≈high);
+  * не применяется: Gemini 4 Hydrogen/Neon — рассуждение включено всегда,
+    уровни ничего не меняют, none его не отключает, мусорный уровень принят;
+  * `none` (отключить рассуждение) работает у DeepSeek Flash и GPT-6 Luna,
+    у остальных отклоняется провайдером или не имеет эффекта.
+- Claude 5.5: reasoning_tokens в usage не репортится (всегда 0), cost не
+  монотонен по effort на сложных задачах — cost НЕ индикатор глубины.
 - DeepSeek Pro: только текст (без vision/file/web), полный sampling.
 - DeepSeek Flash: text+image, без file и web, полный sampling.
 - OpenAI 5.5 / Claude 5.5: temperature/top_p не в supported_parameters
@@ -20,7 +29,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-# Все 8 моделей принимают эти уровни (probe подтвердил на 5 уровнях).
+# Базовые уровни reasoning_effort (probe: принимаются всеми моделями с градацией).
 UNIVERSAL_REASONING_LEVELS: tuple[str, ...] = (
     "low",
     "medium",
@@ -28,27 +37,8 @@ UNIVERSAL_REASONING_LEVELS: tuple[str, ...] = (
     "xhigh",
     "max",
 )
-
-# Проверенные уровни reasoning из справочника agent-coder и живых запросов.
-# Для остальных моделей веб-селектор reasoning не предлагает.
-REASONING_EFFORT_LEVELS_BY_MODEL: dict[str, tuple[str, ...]] = {
-    "deepseek/deepseek-v4.1-flash-1017": (
-        "none",
-        "low",
-        "medium",
-        "high",
-        "xhigh",
-        "max",
-    ),
-    "openai/gpt-6-luna": ("none", "low", "medium", "high", "xhigh", "max"),
-    "openai/gpt-6.2-sol": ("low", "medium", "high", "xhigh", "max"),
-    "anthropic/claude-haiku-5.5": ("low", "medium", "high", "xhigh", "max"),
-    "anthropic/claude-sonnet-5.5": ("low", "medium", "high", "xhigh"),
-    "anthropic/claude-opus-5.5": ("low", "medium", "high", "xhigh", "max"),
-    "anthropic/claude-fable-5.2": ("low", "medium", "high", "xhigh", "max"),
-    "google/gemini-4-neon": ("low", "medium", "high", "xhigh", "max"),
-    "google/gemini-4-hydrogen": ("low", "medium", "high", "xhigh", "max"),
-}
+# `none` отключает рассуждение целиком — только DeepSeek Flash и GPT-6 Luna.
+REASONING_LEVELS_WITH_NONE: tuple[str, ...] = ("none", *UNIVERSAL_REASONING_LEVELS)
 
 # probe 2026-11-16: все 8 принимают все 5 уровней verbosity.
 # Ограничение: probe не различает «принято и применено» от «принято и
@@ -157,6 +147,7 @@ def _caps(
     *,
     reasoning: bool = True,
     reasoning_effort: bool = False,
+    reasoning_levels: tuple[str, ...] = UNIVERSAL_REASONING_LEVELS,
     vision: bool = True,
     file_input: bool = True,
     tools: bool = True,
@@ -169,7 +160,7 @@ def _caps(
     context_budget: int = DEFAULT_CONTEXT_BUDGET,
 ) -> ModelCapabilities:
     return ModelCapabilities(
-        reasoning_levels=UNIVERSAL_REASONING_LEVELS if reasoning else (),
+        reasoning_levels=reasoning_levels if reasoning else (),
         reasoning_effort=reasoning_effort,
         vision=vision,
         file_input=file_input,
@@ -193,9 +184,9 @@ MODELS: dict[str, ModelInfo] = {
         description="Самая дешёвая. Быстрая, vision, без file/web.",
         tier="fast",
         capabilities=_caps(
-            # 2026-11-21 (endpoints): reasoning_effort 11/49 — частичная
-            # поддержка. Флаг True остаётся: часть провайдеров применяет.
+            # probe 2026-12-18: уровни применяются, none отключает рассуждение.
             reasoning_effort=True,
+            reasoning_levels=REASONING_LEVELS_WITH_NONE,
             file_input=False,
             web_search=False,
             sampling_controls=DEEPSEEK_SAMPLING,
@@ -210,9 +201,9 @@ MODELS: dict[str, ModelInfo] = {
         description="Быстрая и дешёвая. Простые вопросы, черновики, сводки.",
         tier="fast",
         capabilities=_caps(
-            # endpoints: reasoning_effort 0/5. Агрегат /models врёт (обещает
-            # параметр, которого нет ни у одного провайдера).
-            reasoning_effort=False,
+            # probe 2026-12-18: растёт текст рассуждения (low≈high, max заметно
+            # больше); endpoints при этом показывали 0/5 — метаданным не верим.
+            reasoning_effort=True,
             context_window=1_000_000,
             long_context_threshold=100_000,
             context_budget=80_000,
@@ -224,7 +215,10 @@ MODELS: dict[str, ModelInfo] = {
         description="Цена как у Haiku, но реальный reasoning и полный toolset.",
         tier="fast",
         capabilities=_caps(
-            reasoning_effort=False,  # endpoints: 0/4
+            # probe 2026-12-18: токены рассуждения растут, none даёт ~5 токенов
+            # ответа, мусорный уровень отклоняется (endpoints показывали 0/4).
+            reasoning_effort=True,
+            reasoning_levels=REASONING_LEVELS_WITH_NONE,
             context_window=1_050_000,
             long_context_threshold=272_000,
             context_budget=250_000,
@@ -237,7 +231,9 @@ MODELS: dict[str, ModelInfo] = {
         description="Баланс скорости и качества. Большинство задач.",
         tier="balanced",
         capabilities=_caps(
-            reasoning_effort=False,  # endpoints: 0/5
+            # probe 2026-12-18: рассуждение включается только на max
+            # (low/high — без текста рассуждения). endpoints показывали 0/5.
+            reasoning_effort=True,
             context_window=1_000_000,
             context_budget=400_000,
         ),
@@ -260,7 +256,9 @@ MODELS: dict[str, ModelInfo] = {
         description="Быстрая и универсальная модель Google.",
         tier="balanced",
         capabilities=_caps(
-            reasoning_effort=True,
+            # probe 2026-12-18: уровни не меняют ни токены, ни время; none
+            # не отключает рассуждение. Параметр не отправляем и не показываем.
+            reasoning_effort=False,
             context_window=1_048_576,
             context_budget=200_000,
         ),
@@ -271,7 +269,8 @@ MODELS: dict[str, ModelInfo] = {
         description="Мощная модель Google для сложных задач.",
         tier="balanced",
         capabilities=_caps(
-            reasoning_effort=True,
+            # probe 2026-12-18: как у Hydrogen — уровни не применяются.
+            reasoning_effort=False,
             context_window=1_048_576,
             context_budget=200_000,
         ),
@@ -283,7 +282,9 @@ MODELS: dict[str, ModelInfo] = {
         description="Максимальное качество. Сложный анализ и код.",
         tier="premium",
         capabilities=_caps(
-            reasoning_effort=False,  # endpoints: 0/6
+            # probe 2026-12-18: текст рассуждения растёт с уровнем (max ≈ 2x low);
+            # endpoints показывали 0/6.
+            reasoning_effort=True,
             context_window=1_000_000,
             context_budget=400_000,
         ),
@@ -313,6 +314,18 @@ TIER_TITLES: dict[str, str] = {
     "balanced": "⚖️ Сбалансированные",
     "premium": "💎 Мощные",
 }
+
+
+def reasoning_levels_for(model_id: str) -> tuple[str, ...]:
+    """Уровни reasoning_effort, которые модель реально применяет, иначе ().
+
+    Единственный источник для веб-API и меню Telegram: раньше веб читал
+    отдельный словарь, и два интерфейса расходились.
+    """
+    model = get_model(model_id)
+    if model is None or not model.capabilities.reasoning_grading:
+        return ()
+    return model.capabilities.reasoning_levels
 
 
 def canonical_model_id(model_id: str) -> str:
