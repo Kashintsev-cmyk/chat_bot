@@ -467,3 +467,100 @@ async def test_chat_falls_back_if_routerai_session_id_mismatches(monkeypatch) ->
     assert session.total_cache_read_tokens == 30
     assert session.total_output_tokens == 20
     assert session.total_cost_rub == pytest.approx(0.25)
+
+
+@pytest.mark.asyncio
+async def test_rollback_does_not_drop_previous_turn_answer(monkeypatch) -> None:
+    """Устаревший history_before от второго запроса не должен срезать ответ первого."""
+    import asyncio
+
+    gate = asyncio.Event()
+    calls: list[int] = []
+
+    async def fake_ptl(llm, **kwargs):
+        calls.append(1)
+        if len(calls) == 1:
+            await gate.wait()
+            return Completion(text="ответ A"), kwargs["history"]
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(bot_module, "complete_with_ptl_retry", fake_ptl)
+    app, store = _app(RecordingLLM())
+    session = store.get(UID)
+
+    first = asyncio.create_task(
+        app._chat(FakeMessage(), session, "A", history_before=0)  # type: ignore[arg-type]
+    )
+    await asyncio.sleep(0)  # первый запрос взял лок и ждёт модель
+    stale = len(session.history)  # так считал бы вызывающий до захвата лока
+    second = asyncio.create_task(
+        app._chat(FakeMessage(), session, "B", history_before=stale)  # type: ignore[arg-type]
+    )
+    await asyncio.sleep(0)
+    gate.set()
+    await first
+    await second
+
+    assert [(item.role, item.content) for item in session.history] == [
+        ("user", "A"),
+        ("assistant", "ответ A"),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_cancel_during_generation_lookup_rolls_back_question(
+    monkeypatch,
+) -> None:
+    import asyncio
+    import time
+
+    llm = RecordingLLM()
+    llm.completion = Completion(text="ответ", input_tokens=10, response_id="rai-x")
+    app, store = _app(llm)
+    session = store.get(UID)
+
+    def slow_fetch(*args: Any) -> None:
+        time.sleep(0.3)
+
+    monkeypatch.setattr("chat_bot.bot.fetch_generation", slow_fetch)
+    task = asyncio.create_task(
+        app._chat(FakeMessage(), session, "вопрос")  # type: ignore[arg-type]
+    )
+    await asyncio.sleep(0.05)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert session.history == []
+
+
+@pytest.mark.asyncio
+async def test_slow_generation_lookup_falls_back_to_completion_usage(
+    monkeypatch,
+) -> None:
+    import time
+
+    llm = RecordingLLM()
+    llm.completion = Completion(
+        text="ответ", input_tokens=100, output_tokens=20, response_id="rai-x"
+    )
+    app, store = _app(llm)
+    session = store.get(UID)
+    monkeypatch.setattr(bot_module, "_GENERATION_LOOKUP_TIMEOUT", 0.05)
+
+    def slow_fetch(*args: Any) -> None:
+        time.sleep(0.3)
+
+    monkeypatch.setattr("chat_bot.bot.fetch_generation", slow_fetch)
+    started = time.monotonic()
+    await app._chat(
+        FakeMessage(),  # type: ignore[arg-type]
+        session,
+        "вопрос",
+        return_completion=True,
+    )
+
+    assert time.monotonic() - started < 0.25
+    assert session.total_input_tokens == 100
+    assert session.total_output_tokens == 20
+    assert [item.role for item in session.history] == ["user", "assistant"]

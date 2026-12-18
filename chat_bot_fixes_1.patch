@@ -1,0 +1,333 @@
+diff --git a/chat_bot/bot.py b/chat_bot/bot.py
+index fd75884..c633367 100644
+--- a/chat_bot/bot.py
++++ b/chat_bot/bot.py
+@@ -70,6 +70,7 @@ from chat_bot.state import (
+     clean_session_name,
+ )
+ from chat_bot.storage import SessionStorage
++from chat_bot.tasks import spawn
+ from chat_bot.temporary_files import uploaded_file_parts
+ from chat_bot.web_api import create_web_app
+ 
+@@ -78,6 +79,10 @@ logger = logging.getLogger(__name__)
+ _TAG = re.compile(r"<[^>]+>")
+ 
+ TELEGRAM_LIMIT = 4096
++
++# Сколько секунд ждём точную статистику генерации у RouterAI после ответа.
++# Не уложились — берём usage из самого ответа модели.
++_GENERATION_LOOKUP_TIMEOUT = 3.0
+ ERROR_TEXT = "Не удалось получить ответ от модели. Попробуйте позже."
+ DENIED_TEXT = "Доступ закрыт."
+ DEFAULT_IMAGE_PROMPT = "Что на этом изображении?"
+@@ -855,6 +860,11 @@ class BotApp:
+                             turn_id,
+                         )
+                         return None
++            # Длина считается здесь, под локом: значение от вызывающего могло
++            # устареть, пока другой запрос (веб или Telegram) держал сессию, и
++            # откат срезал бы чужой ответ. Параметр history_before оставлен
++            # ради совместимости вызовов и больше не используется.
++            history_before = len(session.history)
+             session.add(
+                 "user",
+                 text,
+@@ -999,17 +1009,35 @@ class BotApp:
+             generation = None
+             if completion.response_id:
+                 try:
+-                    generation = await asyncio.to_thread(
+-                        fetch_generation,
+-                        self.settings.routerai_base_url,
+-                        self.settings.routerai_api_key,
+-                        completion.response_id,
++                    # Ответ не должен ждать статистику дольше нескольких секунд:
++                    # иначе медленный /generation держит и пользователя, и лок.
++                    generation = await asyncio.wait_for(
++                        asyncio.to_thread(
++                            fetch_generation,
++                            self.settings.routerai_base_url,
++                            self.settings.routerai_api_key,
++                            completion.response_id,
++                        ),
++                        timeout=_GENERATION_LOOKUP_TIMEOUT,
+                     )
+                     if generation.session_id != sticky_id:
+                         logger.warning(
+                             "RouterAI generation session mismatch; exact usage ignored"
+                         )
+                         generation = None
++                except asyncio.CancelledError:
++                    # Тот же откат, что и у основного запроса выше: вопрос без
++                    # ответа в истории оставлять нельзя.
++                    logger.info(
++                        "turn_cancelled chat_id=%s session_id=%s turn_id=%s",
++                        chat_id,
++                        sticky_id or "unknown",
++                        turn_id,
++                    )
++                    _rollback(session, history_before)
++                    if chat_id is not None:
++                        await self.store.save(chat_id, session)
++                    raise
+                 except Exception as exc:
+                     logger.warning(
+                         "RouterAI generation lookup failed: %s",
+@@ -1822,16 +1850,17 @@ async def run_bot(settings: Settings) -> None:
+             proxy_headers=False,
+         )
+         web_server = uvicorn.Server(web_config)
+-        web_task = asyncio.create_task(web_server.serve(), name="chat-web-api")
++        web_task = spawn(web_server.serve(), name="chat-web-api")
+         logger.info("web API слушает 127.0.0.1:8765")
+     else:
+         logger.warning("web API выключен: проверьте WEB_* и ALLOWED_USER_IDS")
+-    asyncio.create_task(
++    catalog_task = spawn(
+         _catalog_refresh_loop(
+             settings.routerai_base_url,
+             settings.routerai_api_key,
+             settings.models_cache_ttl,
+-        )
++        ),
++        name="catalog-refresh",
+     )
+     try:
+         await bot.set_my_commands(
+@@ -1855,6 +1884,7 @@ async def run_bot(settings: Settings) -> None:
+         await _sync_bot_description(bot)
+         await dp.start_polling(bot)
+     finally:
++        catalog_task.cancel()
+         if web_server is not None:
+             web_server.should_exit = True
+         try:
+diff --git a/chat_bot/tasks.py b/chat_bot/tasks.py
+new file mode 100644
+index 0000000..ff41e4c
+--- /dev/null
++++ b/chat_bot/tasks.py
+@@ -0,0 +1,31 @@
++"""Фоновые asyncio-задачи с удержанием ссылки и логированием падений."""
++
++from __future__ import annotations
++
++import asyncio
++import logging
++from collections.abc import Coroutine
++from typing import Any
++
++logger = logging.getLogger(__name__)
++
++# asyncio хранит на задачу только слабую ссылку: без своей ссылки задачу может
++# собрать сборщик мусора посреди работы.
++_background_tasks: set[asyncio.Task[Any]] = set()
++
++
++def _on_done(task: asyncio.Task[Any]) -> None:
++    _background_tasks.discard(task)
++    if task.cancelled():
++        return
++    exc = task.exception()
++    if exc is not None:
++        logger.error("фоновая задача %s упала", task.get_name(), exc_info=exc)
++
++
++def spawn(coro: Coroutine[Any, Any, Any], *, name: str) -> asyncio.Task[Any]:
++    """Запустить фоновую задачу: ссылка удерживается, падение попадает в лог."""
++    task = asyncio.create_task(coro, name=name)
++    _background_tasks.add(task)
++    task.add_done_callback(_on_done)
++    return task
+diff --git a/chat_bot/web_api.py b/chat_bot/web_api.py
+index d1d6075..fce8949 100644
+--- a/chat_bot/web_api.py
++++ b/chat_bot/web_api.py
+@@ -46,6 +46,7 @@ from chat_bot.images import sniff_mime
+ from chat_bot.models import REASONING_EFFORT_LEVELS_BY_MODEL, get_model
+ from chat_bot.pricing import compression_budget
+ from chat_bot.state import DELETE_LAST, DELETE_NOT_FOUND
++from chat_bot.tasks import spawn
+ from chat_bot.temporary_files import uploaded_file_parts
+ from chat_bot.web_auth import verify_telegram_login
+ 
+@@ -433,7 +434,7 @@ def create_web_app(settings: Settings, bot_app: BotApp) -> FastAPI:
+                     "не удалось сохранить активную сессию чата %s", user_id
+                 )
+ 
+-        asyncio.create_task(_persist_active())
++        spawn(_persist_active(), name="persist-active-session")
+         return {
+             "id": bot_app.store.active_id(user_id),
+             "name": bot_app.store.active_name(user_id),
+diff --git a/tests/test_bot_chat.py b/tests/test_bot_chat.py
+index a515018..3c370bc 100644
+--- a/tests/test_bot_chat.py
++++ b/tests/test_bot_chat.py
+@@ -467,3 +467,100 @@ async def test_chat_falls_back_if_routerai_session_id_mismatches(monkeypatch) ->
+     assert session.total_cache_read_tokens == 30
+     assert session.total_output_tokens == 20
+     assert session.total_cost_rub == pytest.approx(0.25)
++
++
++@pytest.mark.asyncio
++async def test_rollback_does_not_drop_previous_turn_answer(monkeypatch) -> None:
++    """Устаревший history_before от второго запроса не должен срезать ответ первого."""
++    import asyncio
++
++    gate = asyncio.Event()
++    calls: list[int] = []
++
++    async def fake_ptl(llm, **kwargs):
++        calls.append(1)
++        if len(calls) == 1:
++            await gate.wait()
++            return Completion(text="ответ A"), kwargs["history"]
++        raise RuntimeError("boom")
++
++    monkeypatch.setattr(bot_module, "complete_with_ptl_retry", fake_ptl)
++    app, store = _app(RecordingLLM())
++    session = store.get(UID)
++
++    first = asyncio.create_task(
++        app._chat(FakeMessage(), session, "A", history_before=0)  # type: ignore[arg-type]
++    )
++    await asyncio.sleep(0)  # первый запрос взял лок и ждёт модель
++    stale = len(session.history)  # так считал бы вызывающий до захвата лока
++    second = asyncio.create_task(
++        app._chat(FakeMessage(), session, "B", history_before=stale)  # type: ignore[arg-type]
++    )
++    await asyncio.sleep(0)
++    gate.set()
++    await first
++    await second
++
++    assert [(item.role, item.content) for item in session.history] == [
++        ("user", "A"),
++        ("assistant", "ответ A"),
++    ]
++
++
++@pytest.mark.asyncio
++async def test_cancel_during_generation_lookup_rolls_back_question(
++    monkeypatch,
++) -> None:
++    import asyncio
++    import time
++
++    llm = RecordingLLM()
++    llm.completion = Completion(text="ответ", input_tokens=10, response_id="rai-x")
++    app, store = _app(llm)
++    session = store.get(UID)
++
++    def slow_fetch(*args: Any) -> None:
++        time.sleep(0.3)
++
++    monkeypatch.setattr("chat_bot.bot.fetch_generation", slow_fetch)
++    task = asyncio.create_task(
++        app._chat(FakeMessage(), session, "вопрос")  # type: ignore[arg-type]
++    )
++    await asyncio.sleep(0.05)
++    task.cancel()
++    with pytest.raises(asyncio.CancelledError):
++        await task
++
++    assert session.history == []
++
++
++@pytest.mark.asyncio
++async def test_slow_generation_lookup_falls_back_to_completion_usage(
++    monkeypatch,
++) -> None:
++    import time
++
++    llm = RecordingLLM()
++    llm.completion = Completion(
++        text="ответ", input_tokens=100, output_tokens=20, response_id="rai-x"
++    )
++    app, store = _app(llm)
++    session = store.get(UID)
++    monkeypatch.setattr(bot_module, "_GENERATION_LOOKUP_TIMEOUT", 0.05)
++
++    def slow_fetch(*args: Any) -> None:
++        time.sleep(0.3)
++
++    monkeypatch.setattr("chat_bot.bot.fetch_generation", slow_fetch)
++    started = time.monotonic()
++    await app._chat(
++        FakeMessage(),  # type: ignore[arg-type]
++        session,
++        "вопрос",
++        return_completion=True,
++    )
++
++    assert time.monotonic() - started < 0.25
++    assert session.total_input_tokens == 100
++    assert session.total_output_tokens == 20
++    assert [item.role for item in session.history] == ["user", "assistant"]
+diff --git a/tests/test_tasks.py b/tests/test_tasks.py
+new file mode 100644
+index 0000000..a498c3d
+--- /dev/null
++++ b/tests/test_tasks.py
+@@ -0,0 +1,59 @@
++"""Фоновые задачи: ссылка удерживается, падение попадает в лог."""
++
++from __future__ import annotations
++
++import asyncio
++import logging
++
++import pytest
++
++from chat_bot import tasks
++
++
++@pytest.mark.asyncio
++async def test_spawn_keeps_reference_until_done() -> None:
++    gate = asyncio.Event()
++
++    async def work() -> str:
++        await gate.wait()
++        return "ok"
++
++    task = tasks.spawn(work(), name="t-ref")
++    assert task in tasks._background_tasks
++    gate.set()
++    assert await task == "ok"
++    await asyncio.sleep(0)
++    assert task not in tasks._background_tasks
++
++
++@pytest.mark.asyncio
++async def test_spawn_logs_failure(caplog: pytest.LogCaptureFixture) -> None:
++    async def boom() -> None:
++        raise RuntimeError("упала")
++
++    with caplog.at_level(logging.ERROR, logger="chat_bot.tasks"):
++        task = tasks.spawn(boom(), name="t-fail")
++        with pytest.raises(RuntimeError):
++            await task
++        await asyncio.sleep(0)
++
++    assert any("t-fail" in record.getMessage() for record in caplog.records)
++
++
++@pytest.mark.asyncio
++async def test_spawn_cancelled_task_is_not_logged(
++    caplog: pytest.LogCaptureFixture,
++) -> None:
++    async def forever() -> None:
++        await asyncio.sleep(60)
++
++    with caplog.at_level(logging.ERROR, logger="chat_bot.tasks"):
++        task = tasks.spawn(forever(), name="t-cancel")
++        await asyncio.sleep(0)
++        task.cancel()
++        with pytest.raises(asyncio.CancelledError):
++            await task
++        await asyncio.sleep(0)
++
++    assert not caplog.records
++    assert task not in tasks._background_tasks

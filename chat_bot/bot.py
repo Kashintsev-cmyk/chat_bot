@@ -70,6 +70,7 @@ from chat_bot.state import (
     clean_session_name,
 )
 from chat_bot.storage import SessionStorage
+from chat_bot.tasks import spawn
 from chat_bot.temporary_files import uploaded_file_parts
 from chat_bot.web_api import create_web_app
 
@@ -78,6 +79,10 @@ logger = logging.getLogger(__name__)
 _TAG = re.compile(r"<[^>]+>")
 
 TELEGRAM_LIMIT = 4096
+
+# Сколько секунд ждём точную статистику генерации у RouterAI после ответа.
+# Не уложились — берём usage из самого ответа модели.
+_GENERATION_LOOKUP_TIMEOUT = 3.0
 ERROR_TEXT = "Не удалось получить ответ от модели. Попробуйте позже."
 DENIED_TEXT = "Доступ закрыт."
 DEFAULT_IMAGE_PROMPT = "Что на этом изображении?"
@@ -855,6 +860,11 @@ class BotApp:
                             turn_id,
                         )
                         return None
+            # Длина считается здесь, под локом: значение от вызывающего могло
+            # устареть, пока другой запрос (веб или Telegram) держал сессию, и
+            # откат срезал бы чужой ответ. Параметр history_before оставлен
+            # ради совместимости вызовов и больше не используется.
+            history_before = len(session.history)
             session.add(
                 "user",
                 text,
@@ -999,17 +1009,35 @@ class BotApp:
             generation = None
             if completion.response_id:
                 try:
-                    generation = await asyncio.to_thread(
-                        fetch_generation,
-                        self.settings.routerai_base_url,
-                        self.settings.routerai_api_key,
-                        completion.response_id,
+                    # Ответ не должен ждать статистику дольше нескольких секунд:
+                    # иначе медленный /generation держит и пользователя, и лок.
+                    generation = await asyncio.wait_for(
+                        asyncio.to_thread(
+                            fetch_generation,
+                            self.settings.routerai_base_url,
+                            self.settings.routerai_api_key,
+                            completion.response_id,
+                        ),
+                        timeout=_GENERATION_LOOKUP_TIMEOUT,
                     )
                     if generation.session_id != sticky_id:
                         logger.warning(
                             "RouterAI generation session mismatch; exact usage ignored"
                         )
                         generation = None
+                except asyncio.CancelledError:
+                    # Тот же откат, что и у основного запроса выше: вопрос без
+                    # ответа в истории оставлять нельзя.
+                    logger.info(
+                        "turn_cancelled chat_id=%s session_id=%s turn_id=%s",
+                        chat_id,
+                        sticky_id or "unknown",
+                        turn_id,
+                    )
+                    _rollback(session, history_before)
+                    if chat_id is not None:
+                        await self.store.save(chat_id, session)
+                    raise
                 except Exception as exc:
                     logger.warning(
                         "RouterAI generation lookup failed: %s",
@@ -1822,16 +1850,17 @@ async def run_bot(settings: Settings) -> None:
             proxy_headers=False,
         )
         web_server = uvicorn.Server(web_config)
-        web_task = asyncio.create_task(web_server.serve(), name="chat-web-api")
+        web_task = spawn(web_server.serve(), name="chat-web-api")
         logger.info("web API слушает 127.0.0.1:8765")
     else:
         logger.warning("web API выключен: проверьте WEB_* и ALLOWED_USER_IDS")
-    asyncio.create_task(
+    catalog_task = spawn(
         _catalog_refresh_loop(
             settings.routerai_base_url,
             settings.routerai_api_key,
             settings.models_cache_ttl,
-        )
+        ),
+        name="catalog-refresh",
     )
     try:
         await bot.set_my_commands(
@@ -1855,6 +1884,7 @@ async def run_bot(settings: Settings) -> None:
         await _sync_bot_description(bot)
         await dp.start_polling(bot)
     finally:
+        catalog_task.cancel()
         if web_server is not None:
             web_server.should_exit = True
         try:

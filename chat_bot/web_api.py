@@ -46,6 +46,7 @@ from chat_bot.images import sniff_mime
 from chat_bot.models import REASONING_EFFORT_LEVELS_BY_MODEL, get_model
 from chat_bot.pricing import compression_budget
 from chat_bot.state import DELETE_LAST, DELETE_NOT_FOUND
+from chat_bot.tasks import spawn
 from chat_bot.temporary_files import uploaded_file_parts
 from chat_bot.web_auth import verify_telegram_login
 
@@ -433,7 +434,7 @@ def create_web_app(settings: Settings, bot_app: BotApp) -> FastAPI:
                     "не удалось сохранить активную сессию чата %s", user_id
                 )
 
-        asyncio.create_task(_persist_active())
+        spawn(_persist_active(), name="persist-active-session")
         return {
             "id": bot_app.store.active_id(user_id),
             "name": bot_app.store.active_name(user_id),
