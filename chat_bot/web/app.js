@@ -1011,6 +1011,102 @@ function resizeComposerInput() {
 }
 
 input.addEventListener("input", resizeComposerInput);
+window.addEventListener("resize", resizeComposerInput);
+
+// Mobile keyboard viewport fix.
+if (
+  window.visualViewport &&
+  window.matchMedia("(pointer: coarse)").matches
+) {
+  const vv = window.visualViewport;
+  const root = document.documentElement;
+  let frame = 0;
+  let settleTimer = 0;
+
+  function updateKeyboardViewport() {
+    frame = 0;
+
+    if (Math.abs(vv.scale - 1) > 0.01) {
+      root.classList.remove("keyboard-fix-active");
+      root.style.removeProperty("--keyboard-height");
+      root.style.removeProperty("--keyboard-top");
+      resizeComposerInput();
+      return;
+    }
+
+    const nearBottom =
+      messageList.scrollHeight -
+      messageList.scrollTop -
+      messageList.clientHeight < 80;
+
+    root.style.setProperty(
+      "--keyboard-height",
+      `${Math.floor(vv.height)}px`
+    );
+
+    root.style.setProperty(
+      "--keyboard-top",
+      `${Math.round(vv.offsetTop)}px`
+    );
+
+    root.classList.add("keyboard-fix-active");
+
+    resizeComposerInput();
+
+    if (nearBottom) {
+      messageList.scrollTop = messageList.scrollHeight;
+    }
+  }
+
+  function scheduleKeyboardUpdate() {
+    if (!frame) {
+      frame = requestAnimationFrame(updateKeyboardViewport);
+    }
+  }
+
+  function settleKeyboardViewport() {
+    scheduleKeyboardUpdate();
+    clearTimeout(settleTimer);
+    settleTimer = setTimeout(scheduleKeyboardUpdate, 1000);
+  }
+
+  // Prevent Safari automatic scrolling before input focus.
+  let opacityTimer = 0;
+  let previousOpacity = "";
+
+  function preventFocusScroll() {
+    if (!opacityTimer) {
+      previousOpacity = input.style.opacity;
+    }
+
+    input.style.opacity = "0";
+    clearTimeout(opacityTimer);
+
+    opacityTimer = setTimeout(() => {
+      input.style.opacity = previousOpacity;
+      opacityTimer = 0;
+    }, 150);
+  }
+
+  input.addEventListener("pointerdown", (event) => {
+    if (event.pointerType === "touch" &&
+        document.activeElement !== input) {
+      preventFocusScroll();
+    }
+  });
+
+  input.addEventListener("focus", preventFocusScroll);
+
+  vv.addEventListener("resize", settleKeyboardViewport);
+  vv.addEventListener("scroll", scheduleKeyboardUpdate);
+  window.addEventListener("resize", settleKeyboardViewport);
+  window.addEventListener("scroll", scheduleKeyboardUpdate);
+  document.addEventListener("focusin", settleKeyboardViewport);
+  document.addEventListener("focusout", settleKeyboardViewport);
+
+  settleKeyboardViewport();
+}
+
 resizeComposerInput();
 
 input.addEventListener("keydown", (event) => {
@@ -1111,7 +1207,14 @@ async function enterChat() {
   chatView.classList.remove("hidden");
   await Promise.all([loadSessions(), loadHistory()]);
   await Promise.all([loadModels(currentModel), loadBalance()]);
-  input.focus();
+
+  const manualFocus =
+      window.visualViewport &&
+    window.matchMedia("(pointer: coarse)").matches;
+
+  if (!manualFocus) {
+    input.focus();
+  }
 }
 
 window.onTelegramAuth = async (user) => {

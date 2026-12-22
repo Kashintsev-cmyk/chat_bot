@@ -52,6 +52,7 @@
   /* Размеры */
   --sidebar-w: min(380px, 92vw);
   --control-size: 32px;
+  --touch-control-size: 36px;
   --pill-gap: 3px;
   --toolbar-inline-inset: max(18px, env(safe-area-inset-left));
   --brand-mark-size: 28px;
@@ -568,7 +569,6 @@ button {
 .session-menu-action:hover,
 .session-menu-action:focus-visible {
   background: var(--surface-4);
-  outline: none;
 }
 .session-menu-action.danger {
   color: #ff9999;
@@ -635,13 +635,15 @@ button {
   padding: 0 8px 20px;
 }
 .message {
-  max-width: 90%;
+  min-width: 0;
+  max-width: 100%;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   line-height: 1.65;
 }
 .message.user {
   align-self: flex-end;
+  max-width: 80%;
   padding: 12px 16px;
   background: var(--surface-3);
   border: 1px solid var(--border);
@@ -679,7 +681,6 @@ button {
 .message-copy:hover,
 .message-copy:focus-visible {
   color: var(--text-strong);
-  outline: none;
 }
 /* Чипы: ссылки-источники и файлы в composer. */
 .selected-file-item,
@@ -896,6 +897,7 @@ button {
   width: 100%;
   min-height: 54px;
   max-height: 240px;
+  max-height: clamp(54px, 30dvh, 240px);
   padding: 3px 4px;
   overflow-y: hidden;
   resize: none;
@@ -910,6 +912,7 @@ button {
 }
 .composer-toolbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   width: 100%;
@@ -1024,10 +1027,14 @@ button {
   flex-wrap: wrap;
   justify-content: center;
   align-items: center;
-  gap: 5px 10px;
+  gap: 5px clamp(8px, 1.5vw, 16px);
   padding: 9px 4px max(8px, env(safe-area-inset-bottom));
-  color: #858585;
-  font-size: var(--fs-2xs);
+  color: var(--muted);
+  font-size: clamp(var(--fs-2xs), 1.4vw, var(--fs-xs));
+  font-variant-numeric: tabular-nums;
+}
+.session-stats > span:not(.context-usage) {
+  white-space: nowrap;
 }
 .session-stats b {
   margin-left: 3px;
@@ -1052,9 +1059,9 @@ button {
 }
 
 /* ==========================================================================
-   Мобильный экран (≤767px): сайдбар как «шторка» под conversation
+   Мобильный экран (≤599px): сайдбар как «шторка» под conversation
    ========================================================================== */
-@media (max-width: 767px) {
+@media (max-width: 599px) {
   :root {
     --sidebar-w: min(320px, 84vw);
   }
@@ -1083,27 +1090,27 @@ button {
     left: var(--sidebar-w);
     background: transparent;
   }
-  .message {
-    max-width: 96%;
+  .message.user {
+    max-width: 90%;
   }
 }
-@media (max-width: 767px) and (prefers-reduced-motion: reduce) {
+@media (max-width: 599px) and (prefers-reduced-motion: reduce) {
   .conversation {
     transition: none;
   }
 }
 
 /* ==========================================================================
-   Десктоп (≥768px): topbar «плавает» поверх, conversation по центру
+   Десктоп (≥600px): topbar «плавает» поверх, conversation по центру
    ========================================================================== */
-@media (min-width: 768px) {
+@media (min-width: 600px) {
   .sessions-sidebar {
     --brand-top: var(--brand-top-offset-wide);
   }
   .conversation {
     width: min(100%, 1100px);
     justify-self: center;
-    padding: 0 40px;
+    padding: 0 clamp(16px, 3vw, 40px);
   }
   .chat-heading {
     min-height: 64px;
@@ -1137,10 +1144,6 @@ button {
   }
   .composer select.composer-chip {
     padding-right: 28px;
-  }
-  .session-stats {
-    gap: 6px 16px;
-    font-size: var(--fs-xs);
   }
   .stats-caption {
     display: inline;
@@ -1185,5 +1188,68 @@ button {
   }
   .session-stats {
     padding-bottom: max(6px, calc(env(safe-area-inset-bottom) - 14px));
+  }
+}
+
+/* Сенсорное управление */
+@media (pointer: coarse) {
+  .topbar-actions,
+  .composer-toolbar,
+  .message-actions {
+    --control-size: var(--touch-control-size);
+  }
+
+  .topbar.search-open .topbar-actions {
+    --control-size: 32px;
+  }
+
+  .new-chat-button,
+  .session-item,
+  .session-menu-action,
+  .sidebar-footer .quiet-button,
+  #model-select {
+    min-height: var(--touch-control-size);
+  }
+
+  .session-more {
+    flex-basis: var(--touch-control-size);
+    width: var(--touch-control-size);
+    height: var(--touch-control-size);
+  }
+
+  .session-menu {
+    top: var(--touch-control-size);
+  }
+
+  .selected-file-remove {
+    width: 32px;
+    height: 32px;
+  }
+}
+
+/* Mobile keyboard viewport fix */
+@media (pointer: coarse) {
+  :root.keyboard-fix-active .app {
+    position: fixed;
+    top: var(--keyboard-top, 0px);
+    left: 0;
+    right: 0;
+    width: 100%;
+    height: var(--keyboard-height);
+  }
+
+  :root.keyboard-fix-active .composer textarea {
+    max-height: clamp(
+      54px,
+      calc(var(--keyboard-height) * 0.3),
+      240px
+    );
+  }
+
+  :root.keyboard-fix-active .sessions-sidebar,
+  :root.keyboard-fix-active .sidebar-overlay {
+    top: var(--keyboard-top, 0px);
+    height: var(--keyboard-height);
+    bottom: auto;
   }
 }

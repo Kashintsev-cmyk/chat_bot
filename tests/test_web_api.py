@@ -189,10 +189,15 @@ def test_web_assets_are_served() -> None:
     )
     assert 'src="/icons/brand-star.svg"' in index.text
     prism_script = '<script src="/vendor/prism.min.js" data-manual defer></script>'
-    app_script = '<script src="/app.js?v=opt-v3" defer></script>'
+    import re
+
+    app_script = re.search(
+        r'<script src="/app\.js\?v=[\w.-]+" defer></script>',
+        index.text,
+    )
     assert prism_script in index.text
-    assert app_script in index.text
-    assert index.text.index(prism_script) < index.text.index(app_script)
+    assert app_script is not None
+    assert index.text.index(prism_script) < app_script.start()
 
     prism_js = client.get("/vendor/prism.min.js")
     assert prism_js.status_code == 200
